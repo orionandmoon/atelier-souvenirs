@@ -75,6 +75,17 @@ const TEXT_META_KEYS = new Set([
 // items_json a besoin de ses guillemets pour rester du JSON valide —
 // sanitizeString les détruirait. On valide la structure autrement :
 // on parse, on vérifie que c'est bien un tableau, on re-sérialise proprement.
+
+// Couleur du texte choisie par le client : on affiche le code hexadécimal (pour
+// recréer le visuel à l'identique dans Canva) avec une pastille et un nom.
+const COLOR_NAMES = { '#ffffff': 'blanc', '#1c1c1e': 'noir', '#e05a45': 'corail', '#c49a3c': 'doré', '#4a9b8e': 'vert d\'eau', '#f5d499': 'crème' };
+function colorTag(i) {
+  const c = String((i && i.customColor) || '').trim().toLowerCase();
+  if (!/^#[0-9a-f]{6}$/.test(c)) return '';
+  const name = COLOR_NAMES[c] ? ` (${COLOR_NAMES[c]})` : '';
+  return ` — couleur : <span style="display:inline-block;width:11px;height:11px;border:1px solid #999;border-radius:3px;background:${c};vertical-align:middle"></span> <strong>${c.toUpperCase()}</strong>${name}`;
+}
+
 function sanitizeItemsJson(str) {
   if (typeof str !== 'string') return '';
   try {
@@ -340,7 +351,7 @@ async function sendOwnerOrderNotification({ items, total, orderId, name, prenom,
   const safeId    = sanitizeString(orderId, 50);
   const itemsHtml = items.map(i => `
     <tr>
-      <td style="padding:6px 10px;border-bottom:1px solid #eee">${sanitizeString(i.name, 100)}${i.customText ? `<br><span style="font-size:11px;color:#c49a3c">Texte : « ${sanitizeString(i.customText, 100)} »${i.customFont ? ` — police : <strong>${sanitizeString(i.customFont, 50)}</strong>` : ''}</span>` : ''}</td>
+      <td style="padding:6px 10px;border-bottom:1px solid #eee">${sanitizeString(i.name, 100)}${i.customText ? `<br><span style="font-size:11px;color:#c49a3c">Texte : « ${sanitizeString(i.customText, 100)} »${i.customFont ? ` — police : <strong>${sanitizeString(i.customFont, 50)}</strong>` : ''}${colorTag(i)}</span>` : ''}</td>
       <td style="padding:6px 10px;border-bottom:1px solid #eee;text-align:center">×${sanitizeNumber(i.quantity,1,99)||1}</td>
       <td style="padding:6px 10px;border-bottom:1px solid #eee;text-align:right">${(parseFloat(i.price)*parseInt(i.quantity)).toFixed(2)} €</td>
     </tr>`).join('');
