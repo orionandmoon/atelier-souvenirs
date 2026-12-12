@@ -172,7 +172,7 @@ function sanitizeNumber(val, min, max) {
   return (!isNaN(n) && n >= min && n <= max) ? n : null;
 }
 
-const VALID_PRODUCTS = ['Coque de téléphone', 'Magnet frigo', 'Puzzle A4'];
+const VALID_PRODUCTS = ['Coque de téléphone', 'Magnet frigo', 'Puzzle A4', 'Cadre A4 sur plaque aluminium', 'Sous-verres ronds personnalisés', 'Étui à rabat personnalisé', 'Tapis de souris', 'Marque-page personnalisé', 'Carnet de voyage personnalisé', 'Prestation événementielle', 'Autre produit'];
 const COUNTRY_NAMES = {
   FR: 'France', BE: 'Belgique', LU: 'Luxembourg', ES: 'Espagne',
   PT: 'Portugal', DE: 'Allemagne', IT: 'Italie', AT: 'Autriche', CH: 'Suisse',
