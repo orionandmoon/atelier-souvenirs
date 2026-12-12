@@ -188,6 +188,7 @@ function sendEmailResend({ to, subject, html, attachments = [] }) {
     const payload = JSON.stringify({
       from: process.env.RESEND_FROM || "L'Atelier Souvenirs <onboarding@resend.dev>",
       to: [to],
+      reply_to: 'latelierdu83@gmail.com',
       subject,
       html,
       attachments: attachments.map(a => ({ filename: a.filename, content: a.content })),
