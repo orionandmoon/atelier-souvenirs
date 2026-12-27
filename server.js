@@ -248,7 +248,7 @@ async function sendOrderConfirmationEmail({ email, name, items, total, orderId, 
 <div style="max-width:560px;margin:0 auto;padding:32px 16px">
   <div style="text-align:center;margin-bottom:32px">
     <div style="font-size:22px;font-weight:700;color:#2c3e35">L'Atelier <span style="color:#e05a45;font-style:italic">Souvenirs</span></div>
-    <div style="font-size:12px;color:#7a7570;margin-top:4px">Création Hyéroise · Personnalisation instantanée</div>
+    <div style="font-size:12px;color:#7a7570;margin-top:4px">Atelier du sud de la France · Personnalisation par sublimation</div>
   </div>
   <div style="background:#fff;border-radius:16px;padding:28px;margin-bottom:16px;border:1px solid #e8e4df">
     <h1 style="font-size:20px;font-weight:700;color:#2c3e35;text-align:center;margin:0 0 8px">✅ Commande confirmée !</h1>
@@ -261,21 +261,21 @@ async function sendOrderConfirmationEmail({ email, name, items, total, orderId, 
       </tr></thead>
       <tbody>${itemsHtml}</tbody>
       <tfoot><tr>
-        <td colspan="2" style="padding:12px;font-weight:700;color:#2c3e35">Total TTC</td>
+        <td colspan="2" style="padding:12px;font-weight:700;color:#2c3e35">Total</td>
         <td style="padding:12px;font-weight:700;color:#c49a3c;text-align:right;font-size:18px">${parseFloat(total).toFixed(2)} €</td>
       </tr></tfoot>
     </table>
     ${mrHtml}
     <div style="background:#faf8f5;border-radius:10px;padding:16px;font-size:13px;color:#2c3e35;line-height:2;margin-top:12px">
-      🎨 Fabrication en cours (1-3 jours ouvrés)<br>
-      📦 Expédition sous 3-5 jours ouvrés<br>
-      🚚 Livraison Mondial Relay point relais
+  🎨 Votre commande est préparée sous 72 h maximum, le plus souvent dans les 24 h<br>
+📦 Livraison ensuite en 3 à 5 jours ouvrés<br>
+🚚 En point relais Mondial Relay
     </div>
     ${photosMissing > 0 ? `<div style="background:#fef2f2;border:1px solid #fca5a5;border-radius:10px;padding:16px;font-size:13px;color:#7f1d1d;margin-bottom:12px;line-height:1.6">
       📸 <strong>Il nous manque ${photosMissing > 1 ? 'des photos' : 'une photo'} !</strong> Un souci technique nous a empêchés de récupérer ${photosMissing > 1 ? `${photosMissing} de vos photos` : 'une de vos photos'}. Pas d'inquiétude : envoyez-les simplement sur WhatsApp au 06 46 29 17 45, en précisant le modèle de chaque coque. Nous lançons la fabrication dès réception.
     </div>` : ''}
     <div style="background:#fff7ed;border:1px solid #fde0b0;border-radius:10px;padding:16px;font-size:13px;color:#2c3e35;line-height:1.6;margin-top:12px">
-      💡 <strong>L'aperçu vu en ligne n'est qu'indicatif.</strong> On retouche chaque photo à la main avant impression (cadrage, recentrage, qualité) pour un rendu optimal — ce n'est pas parce que l'aperçu ne semble pas parfait que le résultat final le sera pas. Si votre photo nécessite un ajustement important, on vous recontacte avant de l'imprimer.
+      💡 <strong>L'aperçu vu en ligne n'est qu'indicatif.</strong> On retouche chaque photo à la main avant impression (cadrage, recentrage, qualité) pour un rendu optimal — ce n'est pas parce que l'aperçu semble imparfait que le résultat final le sera. Si votre photo nécessite un ajustement important, on vous recontacte avant de l'imprimer.
     </div>
   </div>
   <div style="background:#fff;border-radius:16px;padding:24px;text-align:center;border:1px solid #e8e4df;margin-bottom:16px">
@@ -284,7 +284,7 @@ async function sendOrderConfirmationEmail({ email, name, items, total, orderId, 
     <a href="${process.env.FRONTEND_URL}/review.html" style="display:inline-block;background:#e05a45;color:#fff;text-decoration:none;padding:12px 28px;border-radius:10px;font-weight:600;font-size:14px">✍️ Laisser un avis</a>
   </div>
   <div style="text-align:center;font-size:11px;color:#7a7570;padding-top:16px">
-    <p>© 2026 L'Atelier Souvenirs · Création Hyéroise</p>
+    <p>© 2026 L'Atelier Souvenirs · Atelier du sud de la France</p>
     <p style="margin-top:4px">Réf. : #${safeId.slice(-8).toUpperCase()}</p>
   </div>
 </div></body></html>`
@@ -397,7 +397,7 @@ async function sendFollowupEmail({ email, name, orderId }) {
 <div style="max-width:560px;margin:0 auto;padding:32px 16px">
   <div style="text-align:center;margin-bottom:32px">
     <div style="font-size:22px;font-weight:700;color:#2c3e35">L'Atelier <span style="color:#e05a45;font-style:italic">Souvenirs</span></div>
-    <div style="font-size:12px;color:#7a7570;margin-top:4px">Création Hyéroise · Personnalisation instantanée</div>
+    <div style="font-size:12px;color:#7a7570;margin-top:4px">Atelier du sud de la France · Personnalisation par sublimation · Personnalisation instantanée</div>
   </div>
   <div style="background:#fff;border-radius:16px;padding:28px;text-align:center;border:1px solid #e8e4df;margin-bottom:16px">
     <h1 style="font-size:20px;font-weight:700;color:#2c3e35;margin:0 0 8px">Bonjour ${safeName} 👋</h1>
@@ -406,7 +406,7 @@ async function sendFollowupEmail({ email, name, orderId }) {
     <a href="${process.env.FRONTEND_URL}/review.html" style="display:inline-block;background:#e05a45;color:#fff;text-decoration:none;padding:12px 28px;border-radius:10px;font-weight:600;font-size:14px">✍️ Laisser un avis</a>
   </div>
   <div style="text-align:center;font-size:11px;color:#7a7570;padding-top:16px">
-    <p>© 2026 L'Atelier Souvenirs · Création Hyéroise</p>
+    <p>© 2026 L'Atelier Souvenirs · Atelier du sud de la France</p>
     <p style="margin-top:4px">Réf. : #${safeId.slice(-8).toUpperCase()}</p>
   </div>
 </div></body></html>`
