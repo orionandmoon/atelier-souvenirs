@@ -282,6 +282,7 @@ async function sendOrderConfirmationEmail({ email, name, items, total, orderId, 
     <h2 style="font-size:16px;font-weight:700;color:#2c3e35;margin:0 0 8px">⭐ Votre avis compte !</h2>
     <p style="font-size:13px;color:#7a7570;margin:0 0 16px">Une fois votre colis reçu, partagez votre expérience !</p>
     <a href="${process.env.FRONTEND_URL}/review.html" style="display:inline-block;background:#e05a45;color:#fff;text-decoration:none;padding:12px 28px;border-radius:10px;font-weight:600;font-size:14px">✍️ Laisser un avis</a>
+        <p style="font-size:13px;color:#7a7570;margin:14px 0 0">Ou, si vous préférez, sur <a href="https://g.page/r/CS2f3L3i-0UtECE/review" style="color:#e05a45;font-weight:600">Google</a>.</p>
   </div>
   <div style="text-align:center;font-size:11px;color:#7a7570;padding-top:16px">
     <p>© 2026 L'Atelier Souvenirs · Atelier du sud de la France</p>
@@ -404,6 +405,7 @@ async function sendFollowupEmail({ email, name, orderId }) {
     <p style="font-size:14px;color:#7a7570;line-height:1.6;margin:0 0 20px">Votre création a normalement dû arriver ! On espère qu'elle vous plaît autant qu'à nous de l'avoir fabriquée.</p>
     <p style="font-size:14px;color:#7a7570;line-height:1.6;margin:0 0 20px">Un petit mot de votre part nous aide énormément — et une photo de votre création est toujours la bienvenue 📸</p>
     <a href="${process.env.FRONTEND_URL}/review.html" style="display:inline-block;background:#e05a45;color:#fff;text-decoration:none;padding:12px 28px;border-radius:10px;font-weight:600;font-size:14px">✍️ Laisser un avis</a>
+        <p style="font-size:13px;color:#7a7570;margin:14px 0 0">Ou, si vous préférez, sur <a href="https://g.page/r/CS2f3L3i-0UtECE/review" style="color:#e05a45;font-weight:600">Google</a>.</p>
   </div>
   <div style="text-align:center;font-size:11px;color:#7a7570;padding-top:16px">
     <p>© 2026 L'Atelier Souvenirs · Atelier du sud de la France</p>
