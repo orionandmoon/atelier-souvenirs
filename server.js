@@ -346,7 +346,7 @@ function photoWarningHtml({ attachments, photosExpected, photosMissing, previews
   return '<p style="font-size:13px;color:#b91c1c;margin:8px 0 0">⚠️ Aucune photo jointe — commande sans personnalisation image, ou photo non reçue</p>';
 }
 
-async function sendOwnerOrderNotification({ items, total, orderId, name, prenom, nomFamille, pays, email, phone, mrPoint, homeAddress, codePromo, attachments = [], photosExpected = 0, photosMissing = 0, previewsMissing = 0 }) {
+async function sendOwnerOrderNotification({ items, total, orderId, name, prenom, nomFamille, pays, email, phone, mrPoint, homeAddress, codePromo, clubCode = '', clubExpiry = '', attachments = [], photosExpected = 0, photosMissing = 0, previewsMissing = 0 }) {
   if (!process.env.OWNER_EMAIL) return;
 
   const safeName  = escHtml(cleanText(name, 100));
@@ -374,6 +374,7 @@ async function sendOwnerOrderNotification({ items, total, orderId, name, prenom,
             </tr></tfoot>
           </table>
           ${codePromo ? `<p style="font-size:13px;color:#c49a3c;margin:8px 0 0">🏷️ Code promo utilisé : <strong>${sanitizeString(codePromo,50)}</strong></p>` : ''}
+          ${clubCode ? `<p style="font-size:14px;color:#2c3e35;background:#fff7ed;border:1px solid #fde0b0;border-radius:8px;padding:10px 12px;margin:12px 0 0">🎁 <strong>Code Club à écrire sur la carte du colis :</strong><br><span style="font-size:20px;font-weight:700;letter-spacing:1px">${clubCode}</span><br><span style="font-size:12px;color:#7a7570">−10 % sur la prochaine commande, valable jusqu'au ${clubExpiry}</span></p>` : ''}
           ${shippingSheetHtml({ prenom, nomFamille, name, email, phone, homeAddress, mrPoint, pays })}
           ${photoWarningHtml({ attachments, photosExpected, photosMissing, previewsMissing, phone, email })}
           <p style="font-size:12px;color:#7a7570;margin-top:12px">Réf. : #${safeId.slice(-8).toUpperCase()}</p>
@@ -383,6 +384,19 @@ async function sendOwnerOrderNotification({ items, total, orderId, name, prenom,
     });
     console.log(`📧 Notification commande envoyée au propriétaire`);
   } catch(e) { console.error('Erreur notification propriétaire :', e.message); }
+}
+
+// ─── CODE « CLUB DES SOUVENIRS » ─────────────────────────────────────────────
+// Après chaque commande payée, un code unique (-10 % sur la prochaine commande,
+// valable 6 mois) est créé et enregistré dans le paiement Stripe. Il est envoyé
+// dans l'e-mail de notification au propriétaire, pour être écrit sur la carte du colis.
+const CLUB_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sans I, O, 0, 1 (faciles à confondre)
+const CLUB_VALID_MS = 183 * 24 * 60 * 60 * 1000;          // environ 6 mois
+function genClubCode() {
+  const bytes = crypto.randomBytes(6);
+  let s = '';
+  for (let i = 0; i < 6; i++) s += CLUB_ALPHABET[bytes[i] % CLUB_ALPHABET.length];
+  return 'CLUB-' + s;
 }
 
 // ─── EMAIL DE RELANCE J+10 (demande d'avis) ──────────────────────────────────
@@ -445,6 +459,18 @@ app.post('/webhook', express.raw({ type: 'application/json' }), async (req, res)
       return;
     }
     processedOrders.add(pi.id);
+
+    // Code Club : -10 % sur la prochaine commande, valable 6 mois
+    let clubCode = '', clubExpiry = '';
+    try {
+      clubCode = genClubCode();
+      await stripe.paymentIntents.update(pi.id, { metadata: { club_code: clubCode } });
+      clubExpiry = new Date(Date.now() + CLUB_VALID_MS).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Paris' });
+      console.log(`🎁 Code Club créé : ${clubCode} (jusqu'au ${clubExpiry})`);
+    } catch (e) {
+      console.error('Code Club non créé :', e.message);
+      clubCode = ''; clubExpiry = '';
+    }
 
     const clientEmail = sanitizeEmail(pi.metadata.client_email || '');
     console.log(`✅ Paiement reçu : ${(pi.amount/100).toFixed(2)}€ — ${clientEmail || 'N/A'}`);
@@ -518,6 +544,7 @@ app.post('/webhook', express.raw({ type: 'application/json' }), async (req, res)
           mrPoint,
           homeAddress,
           codePromo: pi.metadata.code_promo || '',
+          clubCode, clubExpiry,
           attachments,
           photosExpected, photosMissing, previewsMissing,
         });
@@ -708,6 +735,27 @@ app.post('/update-payment-intent', stripeLimiter, async (req, res) => {
   } catch (err) {
     console.error('Erreur update PaymentIntent :', err.message);
     res.status(500).json({ error: 'Erreur lors de la mise à jour du paiement' });
+  }
+});
+
+// ─── VÉRIFICATION D'UN CODE CLUB (appelé par la page de paiement) ─────────────
+app.post('/check-club-code', stripeLimiter, async (req, res) => {
+  const code = String((req.body && req.body.code) || '').toUpperCase().trim();
+  if (!/^CLUB-[A-HJ-NP-Z2-9]{6}$/.test(code)) return res.json({ valid: false, reason: 'invalid' });
+  try {
+    // 1) le code existe-t-il (a-t-il été émis par une commande payée) ?
+    const issued = await stripe.paymentIntents.search({ query: `metadata['club_code']:'${code}'`, limit: 1 });
+    const origin = issued.data[0];
+    if (!origin) return res.json({ valid: false, reason: 'invalid' });
+    // 2) est-il encore dans ses 6 mois ?
+    if (Date.now() - origin.created * 1000 > CLUB_VALID_MS) return res.json({ valid: false, reason: 'expired' });
+    // 3) a-t-il déjà servi sur une commande payée ?
+    const used = await stripe.paymentIntents.search({ query: `status:'succeeded' AND metadata['code_promo']:'${code}'`, limit: 1 });
+    if (used.data.length) return res.json({ valid: false, reason: 'used' });
+    return res.json({ valid: true, percent: 10 });
+  } catch (e) {
+    console.error('Erreur vérification code Club :', e.message);
+    return res.status(500).json({ valid: false, reason: 'error' });
   }
 });
 
