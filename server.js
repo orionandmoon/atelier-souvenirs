@@ -105,6 +105,53 @@ function sanitizeItemsJson(str) {
   }
 }
 
+// ─── GARDE-FOU SUR LE MONTANT ────────────────────────────────────────────────
+// Le montant du paiement est calculé par le navigateur du client. Le serveur ne
+// peut donc pas lui faire confiance aveuglément : il recalcule un MINIMUM
+// plausible à partir de la liste des articles et refuse un montant en dessous.
+// Ce minimum est volontairement large (prix unitaire le plus bas possible de
+// chaque produit, tarifs dégressifs inclus, moins 15 % pour le meilleur code
+// promo, frais de port non comptés) : un vrai client ne peut pas descendre
+// dessous, même avec un code promo.
+// ► Quand tu ajoutes un nouveau produit au site, ajoute-le aussi ici
+//   (sinon il est compté au prix de PRICE_FLOOR_DEFAULT).
+const PRICE_FLOORS = [
+  ['magnet frigo', 5],          // 7 € à l'unité, puis 15 € les 3, +5 € par magnet en plus
+  ['coque', 20],
+  ['puzzle photo', 20],         // A4 20 €, les cadres plus grands coûtent plus cher
+  ['grand puzzle', 35],
+  ['cadre a4', 20],             // 25 € à l'unité, 60 € les 3
+  ['sous-verres', 3],           // 5 € à l'unité, jusqu'à 3 € à partir de 7
+  ['etui', 35],
+  ['tapis de souris', 10],
+  ['marque-page', 7],
+  ['panneau', 10],              // Bébé à bord
+  ['carnet de voyage', 12.9],
+];
+const PRICE_FLOOR_DEFAULT = 5;
+const MAX_PROMO_PERCENT = 0.15; // EMMA15 est le code le plus fort
+
+function normName(str) {
+  return String(str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+}
+
+// Renvoie { status: 'ok' | 'low' | 'unreadable', minCents }
+function checkOrderAmount(itemsJsonStr, amountCents) {
+  let items;
+  try { items = JSON.parse(itemsJsonStr); } catch { return { status: 'unreadable', minCents: 0 }; }
+  if (!Array.isArray(items) || !items.length) return { status: 'unreadable', minCents: 0 };
+  let sum = 0;
+  items.forEach(it => {
+    if (!it || typeof it !== 'object' || !(parseFloat(it.price) > 0)) return; // lignes de remise ignorées
+    const qty = sanitizeNumber(it.quantity, 1, 99) || 1;
+    const n = normName(it.name);
+    const hit = PRICE_FLOORS.find(([key]) => n.startsWith(key));
+    sum += (hit ? hit[1] : PRICE_FLOOR_DEFAULT) * qty;
+  });
+  const minCents = Math.max(50, Math.floor(sum * (1 - MAX_PROMO_PERCENT) * 100) - 2);
+  return { status: amountCents < minCents ? 'low' : 'ok', minCents };
+}
+
 // Stripe refuse toute valeur de metadata de plus de 500 caractères. Avec 4 articles
 // distincts ou plus, la liste des produits (items_json) dépassait cette limite et la
 // création du paiement échouait : le client voyait « le formulaire de paiement n'a pas
@@ -395,7 +442,7 @@ function photoWarningHtml({ attachments, photosExpected, photosMissing, previews
   return '<p style="font-size:13px;color:#b91c1c;margin:8px 0 0">⚠️ Aucune photo jointe — commande sans personnalisation image, ou photo non reçue</p>';
 }
 
-async function sendOwnerOrderNotification({ items, total, orderId, name, prenom, nomFamille, pays, email, phone, mrPoint, homeAddress, codePromo, clubCode = '', clubExpiry = '', attachments = [], photosExpected = 0, photosMissing = 0, previewsMissing = 0 }) {
+async function sendOwnerOrderNotification({ items, total, orderId, name, prenom, nomFamille, pays, email, phone, mrPoint, homeAddress, codePromo, clubCode = '', clubExpiry = '', attachments = [], photosExpected = 0, photosMissing = 0, previewsMissing = 0, priceWarning = '' }) {
   if (!process.env.OWNER_EMAIL) return;
 
   const safeName  = escHtml(cleanText(name, 100));
@@ -413,6 +460,7 @@ async function sendOwnerOrderNotification({ items, total, orderId, name, prenom,
       subject: `🛒 Nouvelle commande — ${parseFloat(total).toFixed(2)} €${codePromo ? ` (code ${codePromo})` : ''}`,
       html: `<div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px">
         <h2 style="color:#2c3e35">Nouvelle commande reçue !</h2>
+        ${priceWarning ? `<p style="font-size:14px;color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:10px 12px;margin:0 0 12px">⚠️ <strong>${priceWarning}</strong></p>` : ''}
         <div style="background:#faf8f5;border-radius:12px;padding:20px;margin:16px 0">
           <p style="margin:0 0 8px"><strong>${safeName}</strong>${email ? ` — ${sanitizeString(email,150)}` : ''}${phone ? ` — 📞 ${sanitizeString(phone,30)}` : ''}</p>
           <table style="width:100%;border-collapse:collapse;margin:10px 0">
@@ -585,6 +633,12 @@ app.post('/webhook', express.raw({ type: 'application/json' }), async (req, res)
           clubCode, clubExpiry,
           attachments,
           photosExpected, photosMissing, previewsMissing,
+          priceWarning: (() => {
+            const chk = checkOrderAmount(readItemsJson(pi.metadata), pi.amount);
+            if (chk.status === 'low') return `Montant payé (${(pi.amount/100).toFixed(2)} €) inférieur au minimum attendu pour ces articles (${(chk.minCents/100).toFixed(2)} €). Vérifie le paiement avant de fabriquer.`;
+            if (chk.status === 'unreadable') return 'La liste des articles n\'a pas pu être relue : vérifie que le montant payé correspond bien à la commande.';
+            return '';
+          })(),
         });
       } catch(e) { console.error('Erreur email :', e.message); }
     }
@@ -674,6 +728,16 @@ app.post('/create-payment-intent', stripeLimiter, async (req, res) => {
     else safeMetadata[k] = TEXT_META_KEYS.has(k) ? cleanText(String(metadata[k]), 200) : sanitizeString(String(metadata[k]), 500);
   });
 
+  // ── Garde-fou : le montant ne peut pas être inférieur au minimum des articles ──
+  {
+    const chk = checkOrderAmount(readItemsJson(safeMetadata), safeAmount);
+    if (chk.status === 'low') {
+      console.warn(`🚫 Montant refusé : ${(safeAmount/100).toFixed(2)}€ < minimum ${(chk.minCents/100).toFixed(2)}€ — ${sanitizeString(metadata.produit || '', 200)}`);
+      return res.status(400).json({ error: 'Montant incohérent avec le panier' });
+    }
+    if (chk.status === 'unreadable') console.warn(`⚠️ Liste d'articles illisible, montant non vérifié : ${(safeAmount/100).toFixed(2)}€`);
+  }
+
   // ── Email client validé ────────────────────────────────────────────────────
   const clientEmail = sanitizeEmail(metadata.client_email || '');
   const clientNom   = sanitizeString(metadata.client_nom || '', 100);
@@ -761,6 +825,16 @@ app.post('/update-payment-intent', stripeLimiter, async (req, res) => {
     const existing = await stripe.paymentIntents.retrieve(paymentIntentId);
     if (existing.status !== 'requires_payment_method' && existing.status !== 'requires_confirmation') {
       return res.status(400).json({ error: 'Ce paiement ne peut plus être modifié' });
+    }
+
+    // Garde-fou : on vérifie le nouveau montant avec les articles (nouveaux s'ils sont envoyés, sinon ceux déjà enregistrés)
+    if (safeAmount !== undefined) {
+      const itemsStr = safeMetadata.items_json ? readItemsJson(safeMetadata) : readItemsJson(existing.metadata || {});
+      const chk = checkOrderAmount(itemsStr, safeAmount);
+      if (chk.status === 'low') {
+        console.warn(`🚫 Mise à jour refusée : ${(safeAmount/100).toFixed(2)}€ < minimum ${(chk.minCents/100).toFixed(2)}€`);
+        return res.status(400).json({ error: 'Montant incohérent avec le panier' });
+      }
     }
 
     const updateData = {};
