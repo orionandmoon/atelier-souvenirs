@@ -91,6 +91,14 @@ function sanitizeItemsJson(str) {
   try {
     const parsed = JSON.parse(str.trim().slice(0, 8000));
     if (!Array.isArray(parsed)) return '';
+    const ids = a => (Array.isArray(a) ? a : []).map(String).filter(x => UUID_RE.test(x)).slice(0, 10);
+    parsed.forEach(it => {
+      if (!it || typeof it !== 'object') return;
+      it.photoIds = ids(it.photoIds);
+      it.previewId = UUID_RE.test(String(it.previewId || '')) ? String(it.previewId) : '';
+      if (!it.photoIds.length) delete it.photoIds;
+      if (!it.previewId) delete it.previewId;
+    });
     return JSON.stringify(parsed.slice(0, 50)); // borne raisonnable du nombre d'articles
   } catch {
     return '';
@@ -172,7 +180,7 @@ function sanitizeNumber(val, min, max) {
   return (!isNaN(n) && n >= min && n <= max) ? n : null;
 }
 
-const VALID_PRODUCTS = ['Coque de téléphone', 'Magnet frigo', 'Puzzle A4', 'Cadre A4 sur plaque aluminium', 'Sous-verres ronds personnalisés', 'Étui à rabat personnalisé', 'Tapis de souris', 'Marque-page personnalisé', 'Carnet de voyage personnalisé', 'Prestation événementielle', 'Autre produit'];
+const VALID_PRODUCTS = ['Coque de téléphone', 'Magnet frigo', 'Puzzle A4', 'Cadre A4 sur plaque aluminium', 'Sous-verres ronds personnalisés', 'Étui à rabat personnalisé', 'Tapis de souris', 'Marque-page personnalisé', 'Carnet de voyage personnalisé', 'Prestation événementielle', 'Autre produit', 'Grand puzzle', 'Grand puzzle 210 pièces', 'Panneau Bébé à bord personnalisé'];
 const COUNTRY_NAMES = {
   FR: 'France', BE: 'Belgique', LU: 'Luxembourg', ES: 'Espagne',
   PT: 'Portugal', DE: 'Allemagne', IT: 'Italie', AT: 'Autriche', CH: 'Suisse',
@@ -223,7 +231,7 @@ async function sendOrderConfirmationEmail({ email, name, items, total, orderId, 
   const safeId   = sanitizeString(orderId, 50);
   const itemsHtml = items.map(i => `
     <tr>
-      <td style="padding:8px 12px;border-bottom:1px solid #eee">${sanitizeString(i.name, 100)}${i.customText ? `<br><span style="font-size:11px;color:#7a7570">Personnalisation : « ${sanitizeString(i.customText, 100)} »${i.customFont ? ` — police : ${sanitizeString(i.customFont, 50)}` : ''}</span>` : ''}</td>
+      <td style="padding:8px 12px;border-bottom:1px solid #eee">${sanitizeString(i.name, 100)}${i.customText ? `<br><span style="font-size:11px;color:#7a7570">Personnalisation : « ${sanitizeString(i.customText, 200)} »${i.customFont ? ` — police : ${sanitizeString(i.customFont, 50)}` : ''}</span>` : ''}</td>
       <td style="padding:8px 12px;border-bottom:1px solid #eee;text-align:center">×${sanitizeNumber(i.quantity,1,99)||1}</td>
       <td style="padding:8px 12px;border-bottom:1px solid #eee;text-align:right">${(parseFloat(i.price)*parseInt(i.quantity)).toFixed(2)} €</td>
     </tr>`).join('');
@@ -327,12 +335,53 @@ function shippingSheetHtml({ prenom, nomFamille, name, email, phone, homeAddress
   </div>`;
 }
 
+// ─── NOMS DES PIÈCES JOINTES : numéro d'article + produit ────────────────────
+// Dans l'e-mail propriétaire, chaque photo porte le numéro de la ligne de commande et le
+// nom du produit (ex. « 2-Coque-de-telephone-Galaxy-S24-photo.jpg »), pour ne jamais
+// confondre deux téléphones ou deux produits d'une même commande.
+function fileSlug(str) {
+  return String(str || 'article').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 45) || 'article';
+}
+function extOf(entry) { return String(entry.mimeType || 'image/jpeg').split('/')[1] || 'jpg'; }
+
+function buildOrderAttachments(items, photoIds, previewIds, store) {
+  const attachments = [];
+  const legacy = () => {
+    photoIds.map(id => store.get(id)).filter(Boolean).forEach((e, i) =>
+      attachments.push({ filename: `photo-client-${i + 1}.${extOf(e)}`, content: e.data, encoding: 'base64' }));
+    previewIds.map(id => store.get(id)).filter(Boolean).forEach((e, i) =>
+      attachments.push({ filename: `apercu-avec-texte-${i + 1}.${extOf(e)}`, content: e.data, encoding: 'base64' }));
+    return attachments;
+  };
+  if (!Array.isArray(items)) return legacy();
+  // Les listes photo_ids / preview_ids suivent l'ordre des articles : on les redécoupe selon le
+  // nombre de photos de chaque article (indiqué dans items_json). Si les totaux ne collent pas
+  // (ancienne commande, panier compacté), on garde les anciens noms plutôt que de risquer une erreur.
+  const nPhotos = items.map(i => (i && Array.isArray(i.photoIds)) ? i.photoIds.length : 0);
+  const nPrev   = items.map(i => (i && i.previewId) ? 1 : 0);
+  const sum = a => a.reduce((x, y) => x + y, 0);
+  if ((sum(nPhotos) === 0 && sum(nPrev) === 0) || sum(nPhotos) !== photoIds.length || sum(nPrev) !== previewIds.length) return legacy();
+  let pc = 0, vc = 0;
+  items.forEach((it, idx) => {
+    const base = `${idx + 1}-${fileSlug(it && it.name)}`;
+    const ids = photoIds.slice(pc, pc + nPhotos[idx]); pc += nPhotos[idx];
+    const photos = ids.map(id => store.get(id)).filter(Boolean);
+    photos.forEach((e, k) => attachments.push({ filename: `${base}-photo${ids.length > 1 ? '-' + (k + 1) : ''}.${extOf(e)}`, content: e.data, encoding: 'base64' }));
+    if (nPrev[idx]) {
+      const pv = store.get(previewIds[vc]); vc++;
+      if (pv) attachments.push({ filename: `${base}-apercu-avec-texte.${extOf(pv)}`, content: pv.data, encoding: 'base64' });
+    }
+  });
+  return attachments;
+}
+
 // ─── NOTIFICATION PROPRIÉTAIRE (nouvelle commande) ───────────────────────────
 // Bloc d'avertissement photos de l'e-mail propriétaire.
 function photoWarningHtml({ attachments, photosExpected, photosMissing, previewsMissing, phone, email }) {
   const contact = [phone ? `📞 ${sanitizeString(phone, 30)}` : '', email ? `✉️ ${sanitizeString(email, 150)}` : ''].filter(Boolean).join(' — ');
   const okLine = attachments.length
-    ? `<p style="font-size:13px;color:#2c3e35;margin:8px 0 0">🖼️ ${attachments.length} photo(s) client jointe(s) à cet email</p>` : '';
+    ? `<p style="font-size:13px;color:#2c3e35;margin:8px 0 0">🖼️ ${attachments.length} photo(s) client jointe(s) à cet email, nommées « numéro de l'article - produit »</p>` : '';
   if (photosMissing > 0 || previewsMissing > 0) {
     const what = photosMissing > 0
       ? `${photosMissing} photo(s) sur ${photosExpected} n'ont pas pu être récupérées`
@@ -351,9 +400,9 @@ async function sendOwnerOrderNotification({ items, total, orderId, name, prenom,
 
   const safeName  = escHtml(cleanText(name, 100));
   const safeId    = sanitizeString(orderId, 50);
-  const itemsHtml = items.map(i => `
+  const itemsHtml = items.map((i, n) => `
     <tr>
-      <td style="padding:6px 10px;border-bottom:1px solid #eee">${sanitizeString(i.name, 100)}${i.customText ? `<br><span style="font-size:11px;color:#c49a3c">Texte : « ${sanitizeString(i.customText, 100)} »${i.customFont ? ` — police : <strong>${sanitizeString(i.customFont, 50)}</strong>` : ''}${colorTag(i)}</span>` : ''}</td>
+      <td style="padding:6px 10px;border-bottom:1px solid #eee"><strong>${n + 1}.</strong> ${sanitizeString(i.name, 100)}${i.customText ? `<br><span style="font-size:11px;color:#c49a3c">Texte : « ${sanitizeString(i.customText, 200)} »${i.customFont ? ` — police : <strong>${sanitizeString(i.customFont, 50)}</strong>` : ''}${colorTag(i)}</span>` : ''}</td>
       <td style="padding:6px 10px;border-bottom:1px solid #eee;text-align:center">×${sanitizeNumber(i.quantity,1,99)||1}</td>
       <td style="padding:6px 10px;border-bottom:1px solid #eee;text-align:right">${(parseFloat(i.price)*parseInt(i.quantity)).toFixed(2)} €</td>
     </tr>`).join('');
@@ -507,18 +556,7 @@ app.post('/webhook', express.raw({ type: 'application/json' }), async (req, res)
         const photosExpected = photoIds.length;                       // photos d'origine du client
         const photosMissing  = photoIds.filter(id => !photoStore.has(id)).length;
         const previewsMissing = previewIds.filter(id => !photoStore.has(id)).length;
-        const attachments = [
-          ...photoIds.map(id => photoStore.get(id)).filter(Boolean).map((entry, i) => ({
-            filename: `photo-client-${i + 1}.${entry.mimeType.split('/')[1]}`,
-            content: entry.data,
-            encoding: 'base64',
-          })),
-          ...previewIds.map(id => photoStore.get(id)).filter(Boolean).map((entry, i) => ({
-            filename: `apercu-avec-texte-${i + 1}.${entry.mimeType.split('/')[1]}`,
-            content: entry.data,
-            encoding: 'base64',
-          })),
-        ];
+        const attachments = buildOrderAttachments(items, photoIds, previewIds, photoStore);
         [...photoIds, ...previewIds].forEach(id => photoStore.delete(id)); // nettoyage une fois utilisées
 
         await sendOrderConfirmationEmail({
@@ -610,7 +648,8 @@ app.post('/upload-photo', photoUploadLimiter, express.json({ limit: '12mb' }), (
 });
 
 // ─── JSON (limite taille body à 10kb) ────────────────────────────────────────
-app.use(express.json({ limit: '10kb' }));
+// L'envoi d'un avis peut contenir une photo (plusieurs Mo) : cette route a son propre analyseur plus large.
+app.use((req, res, next) => req.path === '/submit-review' ? next() : express.json({ limit: '10kb' })(req, res, next));
 
 // ─── PAYMENT INTENT ──────────────────────────────────────────────────────────
 app.post('/create-payment-intent', stripeLimiter, async (req, res) => {
@@ -760,22 +799,25 @@ app.post('/check-club-code', stripeLimiter, async (req, res) => {
 });
 
 // ─── AVIS CLIENT ─────────────────────────────────────────────────────────────
-app.post('/submit-review', reviewLimiter, async (req, res) => {
+app.post('/submit-review', reviewLimiter, express.json({ limit: '12mb' }), async (req, res) => {
   const { rating, name, product, text, email, orderRef, photo } = req.body;
 
   let photoBuffer = null;
   let photoMime = null;
+  let photoB64 = null;
   if (photo && typeof photo === 'string' && photo.startsWith('data:image')) {
     const matches = photo.match(/^data:(image\/(jpeg|png|webp));base64,(.+)$/);
     if (matches && matches[3].length < 7 * 1024 * 1024) {
       photoMime = matches[1];
+      photoB64 = matches[3];
       photoBuffer = Buffer.from(matches[3], 'base64');
     }
   }
 
   const safeRating  = sanitizeNumber(rating, 1, 5);
   const safeName    = sanitizeString(name, 50);
-  const safeProduct = VALID_PRODUCTS.includes(product) ? product : null;
+  // Un produit inconnu (ex. nouveau produit ajouté au formulaire) ne doit jamais faire perdre l'avis ni le mail
+  const safeProduct = VALID_PRODUCTS.includes(product) ? product : 'Autre produit';
   const safeText    = sanitizeString(text, 500);
   const safeEmail   = email ? sanitizeEmail(email) : '';
   const safeRef     = orderRef ? sanitizeString(orderRef, 100) : '';
@@ -802,8 +844,10 @@ app.post('/submit-review', reviewLimiter, async (req, res) => {
             <p style="color:#444;margin-top:12px;line-height:1.6">« ${safeText} »</p>
             ${safeEmail ? `<p style="font-size:12px;color:#7a7570">Email : ${safeEmail}</p>` : ''}
             ${safeRef ? `<p style="font-size:12px;color:#7a7570">Commande : #${safeRef.slice(-8).toUpperCase()}</p>` : ''}
+            ${photoB64 ? `<p style="font-size:12px;color:#7a7570">📎 Photo jointe à cet email</p>` : ''}
           </div>
-        </div>`
+        </div>`,
+        attachments: photoB64 ? [{ filename: `avis-${safeName.replace(/[^a-zA-Z0-9]+/g, '-').slice(0, 30) || 'client'}.${photoMime.split('/')[1]}`, content: photoB64, encoding: 'base64' }] : [],
       });
     } catch(e) { console.error('Erreur email avis :', e.message); }
   }
