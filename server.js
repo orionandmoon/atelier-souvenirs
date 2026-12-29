@@ -452,7 +452,7 @@ function ficheHtml(e) {
   const dec = ph.mmx != null
     ? `${fNum(Math.abs(ph.mmx))} mm vers la ${ph.mmx >= 0 ? 'droite' : 'gauche'}, ${fNum(Math.abs(ph.mmy))} mm vers le ${ph.mmy >= 0 ? 'bas' : 'haut'} (${fNum(ph.x)} / ${fNum(ph.y)} px)`
     : `${fNum(ph.x)} px horizontal, ${fNum(ph.y)} px vertical`;
-  rows.push(['Cadrage photo', `zoom ${ph.zr != null ? `<strong>${Math.round(ph.zr * 100)} %</strong> (100 % = photo qui couvre juste la coque, comme dans l'éditeur)` : Math.round(ph.zoom * 100) + ' %'} · rotation ${fNum(ph.rot, 0)}° · miroir : ${ph.flip === -1 ? 'oui' : 'non'} · décalage : ${dec}`]);
+  rows.push(['Cadrage photo', `zoom ${ph.zr != null ? `<strong>${Math.round(ph.zr * 100)} %</strong> (100 % = photo qui couvre juste la coque, comme dans l'éditeur)${ph.zr < 0.999 ? ' <strong>— photo entière : les bords sont complétés par un fond flou de la photo</strong>' : ''}` : Math.round(ph.zoom * 100) + ' %'} · rotation ${fNum(ph.rot, 0)}° · miroir : ${ph.flip === -1 ? 'oui' : 'non'} · décalage : ${dec}`]);
   rows.push(['Filtre', ph.filter && ph.filter !== 'orig' && ph.fk > 0 ? `${escHtml(ph.fl || ph.filter)} à ${Math.round(ph.fk * 100)} %` : 'aucun']);
   if (e.text) {
     const place = tx.x == null ? POS_NAMES[tx.pos] : `libre (${fNum(tx.px != null ? tx.px : tx.x)} % de la largeur, ${fNum(tx.py != null ? tx.py : tx.y)} % de la hauteur)`;
