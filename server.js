@@ -404,6 +404,7 @@ function sanitizeFichePhoto(ph) {
   return o;
 }
 const FICHE_LAYOUTS = ['one', 'h2', 'v2', 't3', 'q4'];
+const FICHE_FRAMES = { polaroid: 'Polaroïd', fin: 'Bordure fine', epais: 'Bordure épaisse', arrondi: 'Cadre arrondi', double: 'Double liseré', arche: 'Arche' };
 function sanitizeFicheEdit(e) {
   if (!e || typeof e !== 'object') return null;
   const ph = e.photo || {}, tx = e.txt || {};
@@ -421,6 +422,8 @@ function sanitizeFicheEdit(e) {
     })),
     note: ficheStr(e.note, 300),
   };
+  // cadre plein format posé sur la photo (forme + couleur)
+  if (e.frame && Object.prototype.hasOwnProperty.call(FICHE_FRAMES, e.frame.k)) out.frame = { k: e.frame.k, col: ficheColor(e.frame.col), nm: FICHE_FRAMES[e.frame.k] };
   // plusieurs photos (grille) : disposition, espace, et le cadrage de chaque case
   if (e.grid && FICHE_LAYOUTS.includes(e.grid.layout) && e.grid.layout !== 'one' && Array.isArray(e.cells)) {
     const want = { h2: 2, v2: 2, t3: 3, q4: 4 }[e.grid.layout];
@@ -486,6 +489,7 @@ function ficheHtml(e) {
     if (e.imgName) rows.push(['Photo', `fichier d'origine « ${escHtml(e.imgName)} » (jointe)`]);
     photoRows(e.photo, '', 'la coque');
   }
+  if (e.frame) rows.push(['Cadre', `<strong>${escHtml(e.frame.nm || e.frame.k)}</strong> ${colorSwatch(e.frame.col)} — bande de cette couleur posée par-dessus la photo (la photo reste visible dans la fenêtre du cadre)`]);
   if (e.text) {
     const place = tx.x == null ? POS_NAMES[tx.pos] : `libre (${fNum(tx.px != null ? tx.px : tx.x)} % de la largeur, ${fNum(tx.py != null ? tx.py : tx.y)} % de la hauteur)`;
     rows.push(['Texte', `« ${escHtml(e.text)} »`]);
@@ -1140,6 +1144,7 @@ app.get('/test-commande', async (req, res) => {
     text: 'Famille Martin', font: 'Pacifico', size: 26,
     txt: { color: '#e05a45', pos: 'bottom', x: 120, y: 300, px: 59.7, py: 76.1 },
     stickers: [{ k: 'coeur', nm: 'Cœur', x: 0.4972, y: 0.5756, s: 0.3, rot: 0, col: '#ffffff' }],
+    frame: { k: 'polaroid', col: '#ffffff' },
     note: '',
   });
   const ph0 = { x: -0.9, y: -96.8, zoom: 0.28, zr: 1, rot: 0, flip: 1, filter: 'orig', fk: 1, mmx: 0, mmy: 0 };
@@ -1157,7 +1162,7 @@ app.get('/test-commande', async (req, res) => {
     await sendOwnerOrderNotification({
       items: [{ name: 'Coque de téléphone — iPhone 15', price: 20, quantity: 1, customText: 'Famille Martin', customFont: 'Pacifico', customColor: '#e05a45' },
               { name: 'Coque de téléphone — iPhone 15 (3 photos)', price: 20, quantity: 1 }],
-      total: 24.9, orderId: 'pi_TEST_COMMANDE', name: 'TEST Client', prenom: 'Test', nomFamille: 'Client', pays: 'FR',
+      total: 44.9, orderId: 'pi_TEST_COMMANDE', name: 'TEST Client', prenom: 'Test', nomFamille: 'Client', pays: 'FR',
       email: 'test@example.com', phone: '', mrPoint: null, homeAddress: null, codePromo: '',
       priceWarning: 'TEST : ceci n\u2019est pas une vraie commande, rien n\u2019a été payé.',
       fiches: new Map([[0, exemple], [1, exempleGrille]]),
