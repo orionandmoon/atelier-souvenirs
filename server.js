@@ -159,7 +159,7 @@ function checkOrderAmount(itemsJsonStr, amountCents) {
 // (items_json, items_json_2, items_json_3…) et on les recolle à la lecture.
 // Même principe pour les identifiants de photos (photo_ids, preview_ids).
 const META_CHUNK = 450; // marge sous la limite de 500
-const META_MAX_CHUNKS = { items_json: 8, photo_ids: 4, preview_ids: 4 };
+const META_MAX_CHUNKS = { items_json: 8, photo_ids: 4, preview_ids: 4, fiche_json: 8 };
 
 function setChunkedMetadata(target, key, value, clearUnused = false) {
   const maxChunks = META_MAX_CHUNKS[key] || 1;
@@ -382,6 +382,96 @@ function shippingSheetHtml({ prenom, nomFamille, name, email, phone, homeAddress
   </div>`;
 }
 
+
+// ─── FICHE DE FABRICATION (réglages exacts de la création du client) ─────────
+// Le site envoie, pour chaque coque, les réglages utilisés (photo, texte, police, taille,
+// couleur, stickers…). On les valide ici (aucune confiance dans ce qui arrive du navigateur),
+// puis on les affiche dans l'e-mail propriétaire pour refaire la création à l'identique.
+const FICHE_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+function ficheNum(v, min, max, def = 0) { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def; }
+function ficheStr(v, max) { return cleanText(String(v == null ? '' : v), max); }
+function ficheColor(v, def = '#ffffff') { return FICHE_COLOR_RE.test(String(v || '')) ? String(v).toLowerCase() : def; }
+function sanitizeFicheEdit(e) {
+  if (!e || typeof e !== 'object') return null;
+  const ph = e.photo || {}, tx = e.txt || {};
+  const out = {
+    v: 1,
+    variant: ficheStr(e.variant, 80), imgName: ficheStr(e.imgName, 80),
+    photo: {
+      x: ficheNum(ph.x, -5000, 5000), y: ficheNum(ph.y, -5000, 5000), zoom: ficheNum(ph.zoom, 0.001, 20, 1),
+      rot: ficheNum(ph.rot, -360, 360), flip: ph.flip === -1 ? -1 : 1,
+      filter: ficheStr(ph.filter || 'orig', 20), fk: ficheNum(ph.fk, 0, 1, 1),
+    },
+    text: ficheStr(e.text, 200), font: ficheStr(e.font, 50), size: ficheNum(e.size, 4, 200, 18),
+    txt: { color: ficheColor(tx.color), pos: ['top', 'center', 'bottom'].includes(tx.pos) ? tx.pos : 'bottom',
+           x: tx.x == null ? null : ficheNum(tx.x, -5000, 5000), y: tx.y == null ? null : ficheNum(tx.y, -5000, 5000) },
+    stickers: (Array.isArray(e.stickers) ? e.stickers : []).slice(0, 30).map(t => ({
+      k: ficheStr(t && t.k, 30), x: ficheNum(t && t.x, -2, 3), y: ficheNum(t && t.y, -2, 3),
+      s: ficheNum(t && t.s, 0.01, 3, 0.3), rot: ficheNum(t && t.rot, -360, 360), col: ficheColor(t && t.col),
+      nm: ficheStr(t && t.nm, 30),
+    })),
+    note: ficheStr(e.note, 300),
+  };
+  if (ph.fl) out.photo.fl = ficheStr(ph.fl, 30);
+  if (ph.mmx != null) { out.photo.mmx = ficheNum(ph.mmx, -500, 500); out.photo.mmy = ficheNum(ph.mmy, -500, 500); }
+  if (tx.px != null) { out.txt.px = ficheNum(tx.px, -50, 150); out.txt.py = ficheNum(tx.py, -50, 150); }
+  return out;
+}
+function sanitizeFicheJson(str) {
+  if (typeof str !== 'string' || !str) return '';
+  try {
+    const parsed = JSON.parse(str.slice(0, META_CHUNK * META_MAX_CHUNKS.fiche_json));
+    if (!Array.isArray(parsed)) return '';
+    const out = [];
+    parsed.slice(0, 20).forEach(f => {
+      const n = sanitizeNumber(f && f.n, 0, 49), e = sanitizeFicheEdit(f && f.e);
+      if (n !== null && e) out.push({ n, e });
+    });
+    const cap = META_CHUNK * META_MAX_CHUNKS.fiche_json;
+    while (out.length && JSON.stringify(out).length > cap) out.pop();   // jamais de JSON coupé en deux
+    return out.length ? JSON.stringify(out) : '';
+  } catch { return ''; }
+}
+function readFiches(md) {
+  try {
+    const arr = JSON.parse(readChunkedMetadata(md, 'fiche_json') || '[]');
+    const map = new Map();
+    (Array.isArray(arr) ? arr : []).forEach(f => { if (f && Number.isInteger(f.n) && f.e) map.set(f.n, f.e); });
+    return map;
+  } catch { return new Map(); }
+}
+const fNum = (n, d = 1) => String(Math.round(n * Math.pow(10, d)) / Math.pow(10, d)).replace('.', ',');
+const POS_NAMES = { top: 'en haut', center: 'au centre', bottom: 'en bas' };
+function colorSwatch(c) { return `<span style="display:inline-block;width:11px;height:11px;border:1px solid #999;border-radius:3px;background:${c};vertical-align:middle"></span> <strong>${c.toUpperCase()}</strong>${COLOR_NAMES[c] ? ` (${COLOR_NAMES[c]})` : ''}`; }
+function ficheHtml(e) {
+  if (!e) return '';
+  const ph = e.photo, tx = e.txt, rows = [];
+  rows.push(['Modèle', escHtml(e.variant)]);
+  if (e.imgName) rows.push(['Photo', `fichier d'origine « ${escHtml(e.imgName)} » (jointe)`]);
+  const dec = ph.mmx != null
+    ? `${fNum(Math.abs(ph.mmx))} mm vers la ${ph.mmx >= 0 ? 'droite' : 'gauche'}, ${fNum(Math.abs(ph.mmy))} mm vers le ${ph.mmy >= 0 ? 'bas' : 'haut'} (${fNum(ph.x)} / ${fNum(ph.y)} px)`
+    : `${fNum(ph.x)} px horizontal, ${fNum(ph.y)} px vertical`;
+  rows.push(['Cadrage photo', `zoom ${Math.round(ph.zoom * 100)} % · rotation ${fNum(ph.rot, 0)}° · miroir : ${ph.flip === -1 ? 'oui' : 'non'} · décalage : ${dec}`]);
+  rows.push(['Filtre', ph.filter && ph.filter !== 'orig' && ph.fk > 0 ? `${escHtml(ph.fl || ph.filter)} à ${Math.round(ph.fk * 100)} %` : 'aucun']);
+  if (e.text) {
+    const place = tx.x == null ? POS_NAMES[tx.pos] : `libre (${fNum(tx.px != null ? tx.px : tx.x)} % de la largeur, ${fNum(tx.py != null ? tx.py : tx.y)} % de la hauteur)`;
+    rows.push(['Texte', `« ${escHtml(e.text)} »`]);
+    rows.push(['Police', `${escHtml(e.font)} · gras · taille réglée à <strong>${e.size} px</strong>`]);
+    rows.push(['Couleur du texte', colorSwatch(tx.color)]);
+    rows.push(['Position du texte', place]);
+  } else rows.push(['Texte', 'aucun']);
+  if (e.stickers.length) {
+    rows.push(['Stickers', e.stickers.map((t, k) =>
+      `${k + 1}. ${escHtml(t.nm || t.k)} ${colorSwatch(t.col)} · taille ${Math.round(t.s * 100)} % de la largeur · rotation ${fNum(t.rot, 0)}° · centre à ${fNum(t.x * 100)} % / ${fNum(t.y * 100)} %`).join('<br>')]);
+  }
+  if (e.note) rows.push(['Note du client', escHtml(e.note)]);
+  const code = escHtml(JSON.stringify(e));
+  return `<table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:12px;background:#fffdf7;border:1px solid #eadfc8">`
+    + rows.map(([k, v]) => `<tr><td style="padding:3px 8px;vertical-align:top;color:#7a7570;white-space:nowrap">${k}</td><td style="padding:3px 8px;color:#2c3e35">${v}</td></tr>`).join('')
+    + `</table>`
+    + `<details style="margin-top:4px;font-size:11px;color:#7a7570"><summary>Code de création (à coller dans l'Atelier du site pour recharger cette coque)</summary><div style="font-family:monospace;font-size:10px;word-break:break-all;background:#f4f1ea;padding:6px;border-radius:6px;margin-top:4px;user-select:all">${code}</div></details>`;
+}
+
 // ─── NOMS DES PIÈCES JOINTES : numéro d'article + produit ────────────────────
 // Dans l'e-mail propriétaire, chaque photo porte le numéro de la ligne de commande et le
 // nom du produit (ex. « 2-Coque-de-telephone-Galaxy-S24-photo.jpg »), pour ne jamais
@@ -442,14 +532,14 @@ function photoWarningHtml({ attachments, photosExpected, photosMissing, previews
   return '<p style="font-size:13px;color:#b91c1c;margin:8px 0 0">⚠️ Aucune photo jointe — commande sans personnalisation image, ou photo non reçue</p>';
 }
 
-async function sendOwnerOrderNotification({ items, total, orderId, name, prenom, nomFamille, pays, email, phone, mrPoint, homeAddress, codePromo, clubCode = '', clubExpiry = '', attachments = [], photosExpected = 0, photosMissing = 0, previewsMissing = 0, priceWarning = '' }) {
+async function sendOwnerOrderNotification({ items, total, orderId, name, prenom, nomFamille, pays, email, phone, mrPoint, homeAddress, codePromo, clubCode = '', clubExpiry = '', attachments = [], photosExpected = 0, photosMissing = 0, previewsMissing = 0, priceWarning = '', fiches = new Map() }) {
   if (!process.env.OWNER_EMAIL) return;
 
   const safeName  = escHtml(cleanText(name, 100));
   const safeId    = sanitizeString(orderId, 50);
   const itemsHtml = items.map((i, n) => `
     <tr>
-      <td style="padding:6px 10px;border-bottom:1px solid #eee"><strong>${n + 1}.</strong> ${sanitizeString(i.name, 100)}${i.customText ? `<br><span style="font-size:11px;color:#c49a3c">Texte : « ${sanitizeString(i.customText, 200)} »${i.customFont ? ` — police : <strong>${sanitizeString(i.customFont, 50)}</strong>` : ''}${colorTag(i)}</span>` : ''}</td>
+      <td style="padding:6px 10px;border-bottom:1px solid #eee"><strong>${n + 1}.</strong> ${sanitizeString(i.name, 100)}${i.customText ? `<br><span style="font-size:11px;color:#c49a3c">Texte : « ${sanitizeString(i.customText, 200)} »${i.customFont ? ` — police : <strong>${sanitizeString(i.customFont, 50)}</strong>` : ''}${colorTag(i)}</span>` : ''}${ficheHtml(fiches.get(n))}</td>
       <td style="padding:6px 10px;border-bottom:1px solid #eee;text-align:center">×${sanitizeNumber(i.quantity,1,99)||1}</td>
       <td style="padding:6px 10px;border-bottom:1px solid #eee;text-align:right">${(parseFloat(i.price)*parseInt(i.quantity)).toFixed(2)} €</td>
     </tr>`).join('');
@@ -458,7 +548,7 @@ async function sendOwnerOrderNotification({ items, total, orderId, name, prenom,
     await sendEmailResend({
       to: process.env.OWNER_EMAIL,
       subject: `🛒 Nouvelle commande — ${parseFloat(total).toFixed(2)} €${codePromo ? ` (code ${codePromo})` : ''}`,
-      html: `<div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px">
+      html: `<div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;padding:24px">
         <h2 style="color:#2c3e35">Nouvelle commande reçue !</h2>
         ${priceWarning ? `<p style="font-size:14px;color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:10px 12px;margin:0 0 12px">⚠️ <strong>${priceWarning}</strong></p>` : ''}
         <div style="background:#faf8f5;border-radius:12px;padding:20px;margin:16px 0">
@@ -633,6 +723,7 @@ app.post('/webhook', express.raw({ type: 'application/json' }), async (req, res)
           clubCode, clubExpiry,
           attachments,
           photosExpected, photosMissing, previewsMissing,
+          fiches: readFiches(pi.metadata),
           priceWarning: (() => {
             const chk = checkOrderAmount(readItemsJson(pi.metadata), pi.amount);
             if (chk.status === 'low') return `Montant payé (${(pi.amount/100).toFixed(2)} €) inférieur au minimum attendu pour ces articles (${(chk.minCents/100).toFixed(2)} €). Vérifie le paiement avant de fabriquer.`;
@@ -703,7 +794,7 @@ app.post('/upload-photo', photoUploadLimiter, express.json({ limit: '12mb' }), (
 
 // ─── JSON (limite taille body à 10kb) ────────────────────────────────────────
 // L'envoi d'un avis peut contenir une photo (plusieurs Mo) : cette route a son propre analyseur plus large.
-app.use((req, res, next) => req.path === '/submit-review' ? next() : express.json({ limit: '10kb' })(req, res, next));
+app.use((req, res, next) => req.path === '/submit-review' ? next() : express.json({ limit: '40kb' })(req, res, next));
 
 // ─── PAYMENT INTENT ──────────────────────────────────────────────────────────
 app.post('/create-payment-intent', stripeLimiter, async (req, res) => {
@@ -719,10 +810,11 @@ app.post('/create-payment-intent', stripeLimiter, async (req, res) => {
     'client_nom', 'client_prenom', 'client_nom_famille', 'client_email', 'client_tel', 'produit', 'nb_articles', 'livraison', 'items_json',
     'pays', 'mr_point_id', 'mr_point_nom', 'mr_point_adr', 'mr_point_cp', 'mr_point_ville',
     'home_street', 'home_street2', 'home_cp', 'home_ville',
-    'code_promo', 'photo_ids', 'preview_ids',
+    'code_promo', 'photo_ids', 'preview_ids', 'fiche_json',
   ];
   metaKeys.forEach(k => {
     if (!metadata[k]) return;
+    if (k === 'fiche_json') { setChunkedMetadata(safeMetadata, k, sanitizeFicheJson(String(metadata[k]))); return; }
     if (k === 'items_json') setItemsMetadata(safeMetadata, sanitizeItemsJson(String(metadata[k])));
     else if (k === 'photo_ids' || k === 'preview_ids') setChunkedMetadata(safeMetadata, k, sanitizePhotoIds(metadata[k]));
     else safeMetadata[k] = TEXT_META_KEYS.has(k) ? cleanText(String(metadata[k]), 200) : sanitizeString(String(metadata[k]), 500);
@@ -803,10 +895,11 @@ app.post('/update-payment-intent', stripeLimiter, async (req, res) => {
     'client_nom', 'client_prenom', 'client_nom_famille', 'client_email', 'client_tel', 'produit', 'nb_articles', 'livraison', 'items_json',
     'pays', 'mr_point_id', 'mr_point_nom', 'mr_point_adr', 'mr_point_cp', 'mr_point_ville',
     'home_street', 'home_street2', 'home_cp', 'home_ville',
-    'code_promo', 'photo_ids', 'preview_ids',
+    'code_promo', 'photo_ids', 'preview_ids', 'fiche_json',
   ];
   const safeMetadata = {};
   metaKeys.forEach(k => {
+    if (k === 'fiche_json') { if (metadata[k]) setChunkedMetadata(safeMetadata, k, sanitizeFicheJson(String(metadata[k])), true); return; }
     if (k === 'photo_ids' || k === 'preview_ids') {
       // Ici une chaîne vide est une vraie valeur : « plus aucune photo » efface l'ancienne liste.
       if (metadata[k] === undefined || metadata[k] === null) return;
