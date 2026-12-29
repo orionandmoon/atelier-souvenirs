@@ -1093,6 +1093,36 @@ app.get('/test-email', async (req, res) => {
   }
 });
 
+// Envoie à OWNER_EMAIL un e-mail de commande FACTICE (une coque avec sa fiche de fabrication),
+// construit avec le vrai modèle d'e-mail, sans paiement ni Stripe. Même clé que /test-email.
+app.get('/test-commande', async (req, res) => {
+  if (!process.env.FOLLOWUP_SECRET || req.query.key !== process.env.FOLLOWUP_SECRET) {
+    return res.status(403).json({ error: 'Non autorisé' });
+  }
+  if (!process.env.RESEND_API_KEY) return res.status(500).json({ error: 'RESEND_API_KEY manquante' });
+  if (!process.env.OWNER_EMAIL) return res.status(500).json({ error: 'OWNER_EMAIL manquante' });
+  const exemple = sanitizeFicheEdit({
+    v: 1, variant: 'iPhone 15', imgName: 'photo-exemple.jpg',
+    photo: { x: -14, y: 22, zoom: 0.45, rot: 5, flip: 1, filter: 'chaud', fk: 0.6, fl: 'Chaud', mmx: -5.4, mmy: 8.5 },
+    text: 'Famille Martin', font: 'Pacifico', size: 26,
+    txt: { color: '#e05a45', pos: 'bottom', x: 120, y: 300, px: 59.7, py: 76.1 },
+    stickers: [{ k: 'coeur', nm: 'Cœur', x: 0.4972, y: 0.5756, s: 0.3, rot: 0, col: '#ffffff' }],
+    note: '',
+  });
+  try {
+    await sendOwnerOrderNotification({
+      items: [{ name: 'Coque de téléphone — iPhone 15', price: 20, quantity: 1, customText: 'Famille Martin', customFont: 'Pacifico', customColor: '#e05a45' }],
+      total: 24.9, orderId: 'pi_TEST_COMMANDE', name: 'TEST Client', prenom: 'Test', nomFamille: 'Client', pays: 'FR',
+      email: 'test@example.com', phone: '', mrPoint: null, homeAddress: null, codePromo: '',
+      priceWarning: 'TEST : ceci n\u2019est pas une vraie commande, rien n\u2019a été payé.',
+      fiches: new Map([[0, exemple]]),
+    });
+    res.json({ ok: true, message: 'E-mail de test envoyé à OWNER_EMAIL' });
+  } catch (err) {
+    res.status(500).json({ ok: false, erreur: err.message });
+  }
+});
+
 // ─── SANTÉ ───────────────────────────────────────────────────────────────────
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: "L'Atelier Souvenirs API", secure: true });
