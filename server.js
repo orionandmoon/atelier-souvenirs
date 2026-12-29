@@ -403,6 +403,14 @@ function sanitizeFichePhoto(ph) {
   if (ph.mmx != null) { o.mmx = ficheNum(ph.mmx, -500, 500); o.mmy = ficheNum(ph.mmy, -500, 500); }
   return o;
 }
+function sanitizeFicheText(t) {
+  t = t || {}; const tx = t.txt || {};
+  const o = { text: ficheStr(t.text, 200), font: ficheStr(t.font, 50), size: ficheNum(t.size, 4, 200, 18),
+    txt: { color: ficheColor(tx.color), pos: ['top', 'center', 'bottom'].includes(tx.pos) ? tx.pos : 'bottom',
+           x: tx.x == null ? null : ficheNum(tx.x, -5000, 5000), y: tx.y == null ? null : ficheNum(tx.y, -5000, 5000) } };
+  if (tx.px != null) { o.txt.px = ficheNum(tx.px, -50, 150); o.txt.py = ficheNum(tx.py, -50, 150); }
+  return o;
+}
 const FICHE_LAYOUTS = ['one', 'h2', 'v2', 't3', 'q4'];
 const FICHE_FRAMES = { polaroid: 'Polaroïd', fin: 'Bordure fine', epais: 'Bordure épaisse', arrondi: 'Cadre arrondi', double: 'Double liseré', arche: 'Arche' };
 function sanitizeFicheEdit(e) {
@@ -422,6 +430,11 @@ function sanitizeFicheEdit(e) {
     })),
     note: ficheStr(e.note, 300),
   };
+  // plusieurs textes (2 à 4) : chacun avec sa police, sa taille, sa couleur et sa position
+  if (Array.isArray(e.texts) && e.texts.length > 1) {
+    const tl = e.texts.slice(0, 4).map(sanitizeFicheText).filter(t => t.text);
+    if (tl.length > 1) out.texts = tl;
+  }
   // cadre plein format posé sur la photo (forme + couleur)
   if (e.frame && Object.prototype.hasOwnProperty.call(FICHE_FRAMES, e.frame.k)) out.frame = { k: e.frame.k, col: ficheColor(e.frame.col), nm: FICHE_FRAMES[e.frame.k] };
   // plusieurs photos (grille) : disposition, espace, et le cadrage de chaque case
@@ -490,13 +503,16 @@ function ficheHtml(e) {
     photoRows(e.photo, '', 'la coque');
   }
   if (e.frame) rows.push(['Cadre', `<strong>${escHtml(e.frame.nm || e.frame.k)}</strong> ${colorSwatch(e.frame.col)} — bande de cette couleur posée par-dessus la photo (la photo reste visible dans la fenêtre du cadre)`]);
-  if (e.text) {
-    const place = tx.x == null ? POS_NAMES[tx.pos] : `libre (${fNum(tx.px != null ? tx.px : tx.x)} % de la largeur, ${fNum(tx.py != null ? tx.py : tx.y)} % de la hauteur)`;
-    rows.push(['Texte', `« ${escHtml(e.text)} »`]);
-    rows.push(['Police', `${escHtml(e.font)} · gras · taille réglée à <strong>${e.size} px</strong>`]);
-    rows.push(['Couleur du texte', colorSwatch(tx.color)]);
-    rows.push(['Position du texte', place]);
-  } else rows.push(['Texte', 'aucun']);
+  const textList = e.texts || (e.text ? [{ text: e.text, font: e.font, size: e.size, txt: tx }] : []);
+  if (!textList.length) rows.push(['Texte', 'aucun']);
+  textList.forEach((T, i) => {
+    const q = T.txt, lab = textList.length > 1 ? ` ${i + 1}` : '';
+    const place = q.x == null ? POS_NAMES[q.pos] : `libre (${fNum(q.px != null ? q.px : q.x)} % de la largeur, ${fNum(q.py != null ? q.py : q.y)} % de la hauteur)`;
+    rows.push([`Texte${lab}`, `« ${escHtml(T.text)} »`]);
+    rows.push([`Police${lab}`, `${escHtml(T.font)} · gras · taille réglée à <strong>${T.size} px</strong>`]);
+    rows.push([`Couleur${lab}`, colorSwatch(q.color)]);
+    rows.push([`Position${lab}`, place]);
+  });
   if (e.stickers.length) {
     rows.push(['Stickers', e.stickers.map((t, k) =>
       `${k + 1}. ${escHtml(t.nm || t.k)} ${colorSwatch(t.col)} · taille ${Math.round(t.s * 100)} % de la largeur · rotation ${fNum(t.rot, 0)}° · centre à ${fNum(t.x * 100)} % / ${fNum(t.y * 100)} %`).join('<br>')]);
@@ -1156,7 +1172,12 @@ app.get('/test-commande', async (req, res) => {
       { imgName: 'randonnee.jpg', photo: { ...ph0, zoom: 0.44, zr: 1.33, rot: 8, mmx: 3.2, mmy: -1.5 } },
       { imgName: 'tour-eiffel.jpg', photo: { ...ph0, filter: 'chaud', fk: 0.8, fl: 'Chaud' } },
     ],
-    text: '', font: 'DM Sans', size: 18, txt: { color: '#ffffff', pos: 'bottom', x: null, y: null }, stickers: [], note: '',
+    text: 'Amour', font: 'Pacifico', size: 26, txt: { color: '#ffffff', pos: 'top', x: null, y: null },
+    texts: [
+      { text: 'Amour', font: 'Pacifico', size: 26, txt: { color: '#ffffff', pos: 'top', x: null, y: null } },
+      { text: '12 mai 2024', font: 'DM Sans', size: 16, txt: { color: '#f4a6b7', pos: 'bottom', x: 120, y: 330, px: 46.2, py: 82.5 } },
+    ],
+    stickers: [], note: '',
   });
   try {
     await sendOwnerOrderNotification({
