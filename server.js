@@ -412,6 +412,7 @@ function sanitizeFicheEdit(e) {
     })),
     note: ficheStr(e.note, 300),
   };
+  if (ph.zr != null) out.photo.zr = ficheNum(ph.zr, 0.01, 100, 1);
   if (ph.fl) out.photo.fl = ficheStr(ph.fl, 30);
   if (ph.mmx != null) { out.photo.mmx = ficheNum(ph.mmx, -500, 500); out.photo.mmy = ficheNum(ph.mmy, -500, 500); }
   if (tx.px != null) { out.txt.px = ficheNum(tx.px, -50, 150); out.txt.py = ficheNum(tx.py, -50, 150); }
@@ -451,7 +452,7 @@ function ficheHtml(e) {
   const dec = ph.mmx != null
     ? `${fNum(Math.abs(ph.mmx))} mm vers la ${ph.mmx >= 0 ? 'droite' : 'gauche'}, ${fNum(Math.abs(ph.mmy))} mm vers le ${ph.mmy >= 0 ? 'bas' : 'haut'} (${fNum(ph.x)} / ${fNum(ph.y)} px)`
     : `${fNum(ph.x)} px horizontal, ${fNum(ph.y)} px vertical`;
-  rows.push(['Cadrage photo', `zoom ${Math.round(ph.zoom * 100)} % · rotation ${fNum(ph.rot, 0)}° · miroir : ${ph.flip === -1 ? 'oui' : 'non'} · décalage : ${dec}`]);
+  rows.push(['Cadrage photo', `zoom ${ph.zr != null ? `<strong>${Math.round(ph.zr * 100)} %</strong> (100 % = photo qui couvre juste la coque, comme dans l'éditeur)` : Math.round(ph.zoom * 100) + ' %'} · rotation ${fNum(ph.rot, 0)}° · miroir : ${ph.flip === -1 ? 'oui' : 'non'} · décalage : ${dec}`]);
   rows.push(['Filtre', ph.filter && ph.filter !== 'orig' && ph.fk > 0 ? `${escHtml(ph.fl || ph.filter)} à ${Math.round(ph.fk * 100)} %` : 'aucun']);
   if (e.text) {
     const place = tx.x == null ? POS_NAMES[tx.pos] : `libre (${fNum(tx.px != null ? tx.px : tx.x)} % de la largeur, ${fNum(tx.py != null ? tx.py : tx.y)} % de la hauteur)`;
@@ -1103,7 +1104,7 @@ app.get('/test-commande', async (req, res) => {
   if (!process.env.OWNER_EMAIL) return res.status(500).json({ error: 'OWNER_EMAIL manquante' });
   const exemple = sanitizeFicheEdit({
     v: 1, variant: 'iPhone 15', imgName: 'photo-exemple.jpg',
-    photo: { x: -14, y: 22, zoom: 0.45, rot: 5, flip: 1, filter: 'chaud', fk: 0.6, fl: 'Chaud', mmx: -5.4, mmy: 8.5 },
+    photo: { x: -14, y: 22, zoom: 0.45, zr: 1.3, rot: 5, flip: 1, filter: 'chaud', fk: 0.6, fl: 'Chaud', mmx: -5.4, mmy: 8.5 },
     text: 'Famille Martin', font: 'Pacifico', size: 26,
     txt: { color: '#e05a45', pos: 'bottom', x: 120, y: 300, px: 59.7, py: 76.1 },
     stickers: [{ k: 'coeur', nm: 'Cœur', x: 0.4972, y: 0.5756, s: 0.3, rot: 0, col: '#ffffff' }],
