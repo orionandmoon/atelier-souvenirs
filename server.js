@@ -391,17 +391,26 @@ const FICHE_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 function ficheNum(v, min, max, def = 0) { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def; }
 function ficheStr(v, max) { return cleanText(String(v == null ? '' : v), max); }
 function ficheColor(v, def = '#ffffff') { return FICHE_COLOR_RE.test(String(v || '')) ? String(v).toLowerCase() : def; }
+function sanitizeFichePhoto(ph) {
+  ph = ph || {};
+  const o = {
+    x: ficheNum(ph.x, -5000, 5000), y: ficheNum(ph.y, -5000, 5000), zoom: ficheNum(ph.zoom, 0.001, 20, 1),
+    rot: ficheNum(ph.rot, -360, 360), flip: ph.flip === -1 ? -1 : 1,
+    filter: ficheStr(ph.filter || 'orig', 20), fk: ficheNum(ph.fk, 0, 1, 1),
+  };
+  if (ph.zr != null) o.zr = ficheNum(ph.zr, 0.01, 100, 1);
+  if (ph.fl) o.fl = ficheStr(ph.fl, 30);
+  if (ph.mmx != null) { o.mmx = ficheNum(ph.mmx, -500, 500); o.mmy = ficheNum(ph.mmy, -500, 500); }
+  return o;
+}
+const FICHE_LAYOUTS = ['one', 'h2', 'v2', 't3', 'q4'];
 function sanitizeFicheEdit(e) {
   if (!e || typeof e !== 'object') return null;
   const ph = e.photo || {}, tx = e.txt || {};
   const out = {
     v: 1,
     variant: ficheStr(e.variant, 80), imgName: ficheStr(e.imgName, 80),
-    photo: {
-      x: ficheNum(ph.x, -5000, 5000), y: ficheNum(ph.y, -5000, 5000), zoom: ficheNum(ph.zoom, 0.001, 20, 1),
-      rot: ficheNum(ph.rot, -360, 360), flip: ph.flip === -1 ? -1 : 1,
-      filter: ficheStr(ph.filter || 'orig', 20), fk: ficheNum(ph.fk, 0, 1, 1),
-    },
+    photo: sanitizeFichePhoto(ph),
     text: ficheStr(e.text, 200), font: ficheStr(e.font, 50), size: ficheNum(e.size, 4, 200, 18),
     txt: { color: ficheColor(tx.color), pos: ['top', 'center', 'bottom'].includes(tx.pos) ? tx.pos : 'bottom',
            x: tx.x == null ? null : ficheNum(tx.x, -5000, 5000), y: tx.y == null ? null : ficheNum(tx.y, -5000, 5000) },
@@ -412,9 +421,14 @@ function sanitizeFicheEdit(e) {
     })),
     note: ficheStr(e.note, 300),
   };
-  if (ph.zr != null) out.photo.zr = ficheNum(ph.zr, 0.01, 100, 1);
-  if (ph.fl) out.photo.fl = ficheStr(ph.fl, 30);
-  if (ph.mmx != null) { out.photo.mmx = ficheNum(ph.mmx, -500, 500); out.photo.mmy = ficheNum(ph.mmy, -500, 500); }
+  // plusieurs photos (grille) : disposition, espace, et le cadrage de chaque case
+  if (e.grid && FICHE_LAYOUTS.includes(e.grid.layout) && e.grid.layout !== 'one' && Array.isArray(e.cells)) {
+    const want = { h2: 2, v2: 2, t3: 3, q4: 4 }[e.grid.layout];
+    out.grid = { layout: e.grid.layout, gap: Math.round(ficheNum(e.grid.gap, 0, 2, 0)) };
+    out.cells = e.cells.slice(0, want).map(c => ({ imgName: ficheStr(c && c.imgName, 80), photo: sanitizeFichePhoto(c && c.photo) }));
+    if (out.cells.length !== want) { delete out.grid; delete out.cells; }
+    else out.photo = out.cells[0].photo;
+  }
   if (tx.px != null) { out.txt.px = ficheNum(tx.px, -50, 150); out.txt.py = ficheNum(tx.py, -50, 150); }
   return out;
 }
@@ -446,14 +460,32 @@ const POS_NAMES = { top: 'en haut', center: 'au centre', bottom: 'en bas' };
 function colorSwatch(c) { return `<span style="display:inline-block;width:11px;height:11px;border:1px solid #999;border-radius:3px;background:${c};vertical-align:middle"></span> <strong>${c.toUpperCase()}</strong>${COLOR_NAMES[c] ? ` (${COLOR_NAMES[c]})` : ''}`; }
 function ficheHtml(e) {
   if (!e) return '';
-  const ph = e.photo, tx = e.txt, rows = [];
+  const tx = e.txt, rows = [];
   rows.push(['Modèle', escHtml(e.variant)]);
-  if (e.imgName) rows.push(['Photo', `fichier d'origine « ${escHtml(e.imgName)} » (jointe)`]);
-  const dec = ph.mmx != null
-    ? `${fNum(Math.abs(ph.mmx))} mm vers la ${ph.mmx >= 0 ? 'droite' : 'gauche'}, ${fNum(Math.abs(ph.mmy))} mm vers le ${ph.mmy >= 0 ? 'bas' : 'haut'} (${fNum(ph.x)} / ${fNum(ph.y)} px)`
-    : `${fNum(ph.x)} px horizontal, ${fNum(ph.y)} px vertical`;
-  rows.push(['Cadrage photo', `zoom ${ph.zr != null ? `<strong>${Math.round(ph.zr * 100)} %</strong> (100 % = photo qui couvre juste la coque, comme dans l'éditeur)${ph.zr < 0.999 ? ' <strong>— photo entière : les bords sont complétés par un fond flou de la photo</strong>' : ''}` : Math.round(ph.zoom * 100) + ' %'} · rotation ${fNum(ph.rot, 0)}° · miroir : ${ph.flip === -1 ? 'oui' : 'non'} · décalage : ${dec}`]);
-  rows.push(['Filtre', ph.filter && ph.filter !== 'orig' && ph.fk > 0 ? `${escHtml(ph.fl || ph.filter)} à ${Math.round(ph.fk * 100)} %` : 'aucun']);
+  const LAYOUT_NAMES = { h2: '2 photos côte à côte (gauche / droite)', v2: '2 photos l\u2019une sous l\u2019autre (haut / bas)', t3: '3 photos : 1 grande en haut, 2 en bas (gauche / droite)', q4: '4 photos en carré (haut gauche, haut droite, bas gauche, bas droite)' };
+  const GAP_NAMES = ['photos collées, sans espace', 'espace fin (environ 1,5 mm de blanc)', 'espace moyen (environ 3 mm de blanc)'];
+  const photoRows = (ph, label, unit) => {
+    const dec = label
+      ? (ph.mmx != null && Math.abs(ph.mmx) < 0.05 && Math.abs(ph.mmy) < 0.05 ? 'photo centrée dans sa case'
+        : ph.mmx != null ? `${fNum(Math.abs(ph.mmx))} mm vers la ${ph.mmx >= 0 ? 'droite' : 'gauche'}, ${fNum(Math.abs(ph.mmy))} mm vers le ${ph.mmy >= 0 ? 'bas' : 'haut'}, depuis le centre de sa case`
+        : 'voir le code de création')
+      : ph.mmx != null
+      ? `${fNum(Math.abs(ph.mmx))} mm vers la ${ph.mmx >= 0 ? 'droite' : 'gauche'}, ${fNum(Math.abs(ph.mmy))} mm vers le ${ph.mmy >= 0 ? 'bas' : 'haut'} (${fNum(ph.x)} / ${fNum(ph.y)} px)`
+      : `${fNum(ph.x)} px horizontal, ${fNum(ph.y)} px vertical`;
+    rows.push([`Cadrage${label}`, `zoom ${ph.zr != null ? `<strong>${Math.round(ph.zr * 100)} %</strong> (100 % = photo qui couvre juste ${unit}, comme dans l'éditeur)${ph.zr < 0.999 ? ' <strong>— photo entière : les bords sont complétés par un fond flou de la photo</strong>' : ''}` : Math.round(ph.zoom * 100) + ' %'} · rotation ${fNum(ph.rot, 0)}° · miroir : ${ph.flip === -1 ? 'oui' : 'non'} · décalage : ${dec}`]);
+    rows.push([`Filtre${label}`, ph.filter && ph.filter !== 'orig' && ph.fk > 0 ? `${escHtml(ph.fl || ph.filter)} à ${Math.round(ph.fk * 100)} %` : 'aucun']);
+  };
+  if (e.grid && e.cells) {
+    rows.push(['Disposition', `<strong>${LAYOUT_NAMES[e.grid.layout] || escHtml(e.grid.layout)}</strong> · ${GAP_NAMES[e.grid.gap] || ''}`]);
+    rows.push(['Photos jointes', `${e.cells.length} fichiers d'origine, numérotés dans l'ordre des cases : photo-1 = case 1, photo-2 = case 2…`]);
+    e.cells.forEach((c, i) => {
+      if (c.imgName) rows.push([`Photo ${i + 1}`, `fichier d'origine « ${escHtml(c.imgName)} »`]);
+      photoRows(c.photo, ` photo ${i + 1}`, 'sa case');
+    });
+  } else {
+    if (e.imgName) rows.push(['Photo', `fichier d'origine « ${escHtml(e.imgName)} » (jointe)`]);
+    photoRows(e.photo, '', 'la coque');
+  }
   if (e.text) {
     const place = tx.x == null ? POS_NAMES[tx.pos] : `libre (${fNum(tx.px != null ? tx.px : tx.x)} % de la largeur, ${fNum(tx.py != null ? tx.py : tx.y)} % de la hauteur)`;
     rows.push(['Texte', `« ${escHtml(e.text)} »`]);
@@ -1110,13 +1142,25 @@ app.get('/test-commande', async (req, res) => {
     stickers: [{ k: 'coeur', nm: 'Cœur', x: 0.4972, y: 0.5756, s: 0.3, rot: 0, col: '#ffffff' }],
     note: '',
   });
+  const ph0 = { x: -0.9, y: -96.8, zoom: 0.28, zr: 1, rot: 0, flip: 1, filter: 'orig', fk: 1, mmx: 0, mmy: 0 };
+  const exempleGrille = sanitizeFicheEdit({
+    v: 1, variant: 'iPhone 15', imgName: 'plage.jpg', photo: ph0,
+    grid: { layout: 't3', gap: 1 },
+    cells: [
+      { imgName: 'plage.jpg', photo: ph0 },
+      { imgName: 'randonnee.jpg', photo: { ...ph0, zoom: 0.44, zr: 1.33, rot: 8, mmx: 3.2, mmy: -1.5 } },
+      { imgName: 'tour-eiffel.jpg', photo: { ...ph0, filter: 'chaud', fk: 0.8, fl: 'Chaud' } },
+    ],
+    text: '', font: 'DM Sans', size: 18, txt: { color: '#ffffff', pos: 'bottom', x: null, y: null }, stickers: [], note: '',
+  });
   try {
     await sendOwnerOrderNotification({
-      items: [{ name: 'Coque de téléphone — iPhone 15', price: 20, quantity: 1, customText: 'Famille Martin', customFont: 'Pacifico', customColor: '#e05a45' }],
+      items: [{ name: 'Coque de téléphone — iPhone 15', price: 20, quantity: 1, customText: 'Famille Martin', customFont: 'Pacifico', customColor: '#e05a45' },
+              { name: 'Coque de téléphone — iPhone 15 (3 photos)', price: 20, quantity: 1 }],
       total: 24.9, orderId: 'pi_TEST_COMMANDE', name: 'TEST Client', prenom: 'Test', nomFamille: 'Client', pays: 'FR',
       email: 'test@example.com', phone: '', mrPoint: null, homeAddress: null, codePromo: '',
       priceWarning: 'TEST : ceci n\u2019est pas une vraie commande, rien n\u2019a été payé.',
-      fiches: new Map([[0, exemple]]),
+      fiches: new Map([[0, exemple], [1, exempleGrille]]),
     });
     res.json({ ok: true, message: 'E-mail de test envoyé à OWNER_EMAIL' });
   } catch (err) {
