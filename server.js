@@ -519,9 +519,16 @@ function ficheHtml(e) {
   }
   if (e.note) rows.push(['Note du client', escHtml(e.note)]);
   const code = escHtml(JSON.stringify(e));
+  // Lien « Ouvrir dans l'atelier » : le code de création voyage dans l'adresse (après le #, jamais envoyé à un serveur)
+  let lien = '';
+  try {
+    const c64 = Buffer.from(JSON.stringify(e), 'utf8').toString('base64url');
+    if (c64.length < 6000) lien = `<div style="margin-top:8px"><a href="https://lateliersouvenirs.fr/product?id=coque&amp;atelier=1#c=${c64}" style="display:inline-block;background:#2c3e35;color:#ffffff;text-decoration:none;font-size:12px;font-weight:700;padding:7px 14px;border-radius:8px">Ouvrir cette coque dans l'atelier</a></div>`;
+  } catch (err) { lien = ''; }
   return `<table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:12px;background:#fffdf7;border:1px solid #eadfc8">`
     + rows.map(([k, v]) => `<tr><td style="padding:3px 8px;vertical-align:top;color:#7a7570;white-space:nowrap">${k}</td><td style="padding:3px 8px;color:#2c3e35">${v}</td></tr>`).join('')
     + `</table>`
+    + lien
     + `<details style="margin-top:4px;font-size:11px;color:#7a7570"><summary>Code de création (à coller dans l'Atelier du site pour recharger cette coque)</summary><div style="font-family:monospace;font-size:10px;word-break:break-all;background:#f4f1ea;padding:6px;border-radius:6px;margin-top:4px;user-select:all">${code}</div></details>`;
 }
 
