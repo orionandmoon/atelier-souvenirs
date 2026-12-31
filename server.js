@@ -446,6 +446,11 @@ function sanitizeFicheEdit(e) {
     else out.photo = out.cells[0].photo;
   }
   if (tx.px != null) { out.txt.px = ficheNum(tx.px, -50, 150); out.txt.py = ficheNum(tx.py, -50, 150); }
+  // produit et sens (magnets, puzzles…) : nécessaires pour rouvrir la création dans le bon atelier
+  if (['coque', 'magnet', 'puzzle', 'cadre-alu', 'sousverre', 'marque-page', 'mousepad'].includes(e.pid)) out.pid = e.pid;
+  if (e.orient === 'portrait' || e.orient === 'landscape') out.orient = e.orient;
+  if (e.format) out.format = ficheStr(e.format, 20);
+  if (e.fc === 'noir' || e.fc === 'bois') out.fc = e.fc;
   return out;
 }
 function sanitizeFicheJson(str) {
@@ -477,7 +482,7 @@ function colorSwatch(c) { return `<span style="display:inline-block;width:11px;h
 function ficheHtml(e) {
   if (!e) return '';
   const tx = e.txt, rows = [];
-  rows.push(['Modèle', escHtml(e.variant)]);
+  rows.push(e.pid === 'magnet' ? ['Magnet', '7,5 × 10 cm · ' + (e.orient === 'landscape' ? 'paysage' : 'portrait')] : ['Modèle', escHtml(e.variant)]);
   const LAYOUT_NAMES = { h2: '2 photos côte à côte (gauche / droite)', v2: '2 photos l\u2019une sous l\u2019autre (haut / bas)', t3: '3 photos : 1 grande en haut, 2 en bas (gauche / droite)', q4: '4 photos en carré (haut gauche, haut droite, bas gauche, bas droite)' };
   const GAP_NAMES = ['photos collées, sans espace', 'espace fin (environ 1,5 mm de blanc)', 'espace moyen (environ 3 mm de blanc)'];
   const photoRows = (ph, label, unit) => {
@@ -523,7 +528,7 @@ function ficheHtml(e) {
   let lien = '';
   try {
     const c64 = Buffer.from(JSON.stringify(e), 'utf8').toString('base64url');
-    if (c64.length < 6000) lien = `<div style="margin-top:8px"><a href="https://lateliersouvenirs.fr/product?id=coque&amp;atelier=1#c=${c64}" style="display:inline-block;background:#2c3e35;color:#ffffff;text-decoration:none;font-size:12px;font-weight:700;padding:7px 14px;border-radius:8px">Ouvrir cette coque dans l'atelier</a></div>`;
+    if (c64.length < 6000) lien = `<div style="margin-top:8px"><a href="https://lateliersouvenirs.fr/product?id=${e.pid === 'magnet' ? 'magnet' : 'coque'}&amp;atelier=1#c=${c64}" style="display:inline-block;background:#2c3e35;color:#ffffff;text-decoration:none;font-size:12px;font-weight:700;padding:7px 14px;border-radius:8px">${e.pid === 'magnet' ? 'Ouvrir ce magnet dans la planche' : 'Ouvrir cette coque dans l\'atelier'}</a></div>`;
   } catch (err) { lien = ''; }
   return `<table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:12px;background:#fffdf7;border:1px solid #eadfc8">`
     + rows.map(([k, v]) => `<tr><td style="padding:3px 8px;vertical-align:top;color:#7a7570;white-space:nowrap">${k}</td><td style="padding:3px 8px;color:#2c3e35">${v}</td></tr>`).join('')
