@@ -32,6 +32,24 @@ app.use(cors({
   }
 }));
 
+// ─── SANTÉ (avant la limite globale) ─────────────────────────────────────────
+// Les robots de surveillance (UptimeRobot, cron-job.org) appellent /health très souvent :
+// cette route ne doit jamais être bloquée par la limite de requêtes ci-dessous.
+app.get('/health', (req, res) => {
+  res.json({ status: 'ok', service: "L'Atelier Souvenirs API", secure: true });
+});
+
+// ─── CLÉ DES ROUTES DE MAINTENANCE ───────────────────────────────────────────
+// Accepte la clé dans l'en-tête « x-key » (préférable : elle ne reste ni dans l'historique
+// ni dans les journaux) ou, comme avant, dans l'adresse (?key=…) pour ne rien casser.
+function keyOk(req) {
+  const secret = process.env.FOLLOWUP_SECRET;
+  if (!secret) return false;
+  const given = String(req.get('x-key') || req.query.key || '');
+  const a = Buffer.from(given), b = Buffer.from(secret);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 // ─── RATE LIMITING ────────────────────────────────────────────────────────────
 app.use(rateLimit({
   windowMs: 15 * 60 * 1000, max: 100,
@@ -89,7 +107,7 @@ function colorTag(i) {
 function sanitizeItemsJson(str) {
   if (typeof str !== 'string') return '';
   try {
-    const parsed = JSON.parse(str.trim().slice(0, 8000));
+    const parsed = JSON.parse(str.trim().slice(0, 20000));
     if (!Array.isArray(parsed)) return '';
     const ids = a => (Array.isArray(a) ? a : []).map(String).filter(x => UUID_RE.test(x)).slice(0, 10);
     parsed.forEach(it => {
@@ -760,7 +778,7 @@ app.post('/webhook', express.raw({ type: 'application/json' }), async (req, res)
         const photosMissing  = photoIds.filter(id => !photoStore.has(id)).length;
         const previewsMissing = previewIds.filter(id => !photoStore.has(id)).length;
         const attachments = buildOrderAttachments(items, photoIds, previewIds, photoStore);
-        [...photoIds, ...previewIds].forEach(id => photoStore.delete(id)); // nettoyage une fois utilisées
+        [...photoIds, ...previewIds].forEach(id => photoStoreDelete(id)); // nettoyage une fois utilisées
 
         await sendOrderConfirmationEmail({
           email: clientEmail,
@@ -808,11 +826,17 @@ app.post('/webhook', express.raw({ type: 'application/json' }), async (req, res)
 // après 3h pour éviter toute accumulation si une commande n'aboutit jamais.
 const photoStore = new Map(); // photoId -> { data, mimeType, createdAt }
 const PHOTO_TTL_MS = 3 * 60 * 60 * 1000;
+// Plafond de la mémoire occupée par les photos (le serveur gratuit a 512 Mo au total).
+// Au-delà, on refuse les nouveaux envois plutôt que de laisser le serveur tomber.
+const PHOTO_STORE_MAX_BYTES = 200 * 1024 * 1024;
+let photoStoreBytes = 0;
+const photoBytes = e => (e && e.data ? e.data.length : 0);
+function photoStoreDelete(id) { const e = photoStore.get(id); if (e) { photoStoreBytes -= photoBytes(e); photoStore.delete(id); } }
 
 setInterval(() => {
   const now = Date.now();
   for (const [id, entry] of photoStore) {
-    if (now - entry.createdAt > PHOTO_TTL_MS) photoStore.delete(id);
+    if (now - entry.createdAt > PHOTO_TTL_MS) photoStoreDelete(id);
   }
 }, 30 * 60 * 1000);
 
@@ -851,8 +875,13 @@ app.post('/upload-photo', photoUploadLimiter, express.json({ limit: '12mb' }), (
     return res.status(400).json({ error: 'Image trop lourde (max 10 Mo)' });
   }
 
+  if (photoStoreBytes + base64Data.length > PHOTO_STORE_MAX_BYTES) {
+    console.warn(`⚠️ Mémoire des photos pleine (${(photoStoreBytes / 1048576).toFixed(0)} Mo) : envoi refusé`);
+    return res.status(503).json({ error: 'Serveur très sollicité, réessayez dans quelques minutes.' });
+  }
   const photoId = crypto.randomUUID();
   photoStore.set(photoId, { data: base64Data, mimeType, createdAt: Date.now() });
+  photoStoreBytes += base64Data.length;
   console.log(`🖼️  Photo reçue et stockée temporairement : ${photoId} (${(sizeBytes/1024).toFixed(0)} Ko)`);
   res.json({ photoId });
 });
@@ -887,12 +916,19 @@ app.post('/create-payment-intent', stripeLimiter, async (req, res) => {
 
   // ── Garde-fou : le montant ne peut pas être inférieur au minimum des articles ──
   {
-    const chk = checkOrderAmount(readItemsJson(safeMetadata), safeAmount);
+    // On contrôle la liste complète envoyée par le navigateur (et non la copie stockée chez Stripe,
+    // tronquée si le panier est très gros) : un gros panier légitime ne doit jamais être refusé à tort.
+    const chk = checkOrderAmount(sanitizeItemsJson(String(metadata.items_json || '')) || '[]', safeAmount);
     if (chk.status === 'low') {
       console.warn(`🚫 Montant refusé : ${(safeAmount/100).toFixed(2)}€ < minimum ${(chk.minCents/100).toFixed(2)}€ — ${sanitizeString(metadata.produit || '', 200)}`);
       return res.status(400).json({ error: 'Montant incohérent avec le panier' });
     }
-    if (chk.status === 'unreadable') console.warn(`⚠️ Liste d'articles illisible, montant non vérifié : ${(safeAmount/100).toFixed(2)}€`);
+    if (chk.status === 'unreadable') {
+      // Sans liste d'articles lisible, le montant ne peut pas être vérifié : on refuse
+      // (sinon un appel direct au serveur permettrait de « payer » 0,50 € pour n'importe quoi).
+      console.warn(`🚫 Liste d'articles absente ou illisible, paiement refusé : ${(safeAmount/100).toFixed(2)}€`);
+      return res.status(400).json({ error: 'Panier illisible, rechargez la page et réessayez.' });
+    }
   }
 
   // ── Email client validé ────────────────────────────────────────────────────
@@ -987,11 +1023,15 @@ app.post('/update-payment-intent', stripeLimiter, async (req, res) => {
 
     // Garde-fou : on vérifie le nouveau montant avec les articles (nouveaux s'ils sont envoyés, sinon ceux déjà enregistrés)
     if (safeAmount !== undefined) {
-      const itemsStr = safeMetadata.items_json ? readItemsJson(safeMetadata) : readItemsJson(existing.metadata || {});
+      const itemsStr = metadata.items_json ? (sanitizeItemsJson(String(metadata.items_json)) || '[]') : readItemsJson(existing.metadata || {});
       const chk = checkOrderAmount(itemsStr, safeAmount);
       if (chk.status === 'low') {
         console.warn(`🚫 Mise à jour refusée : ${(safeAmount/100).toFixed(2)}€ < minimum ${(chk.minCents/100).toFixed(2)}€`);
         return res.status(400).json({ error: 'Montant incohérent avec le panier' });
+      }
+      if (chk.status === 'unreadable') {
+        console.warn(`🚫 Mise à jour refusée : liste d'articles illisible (${(safeAmount/100).toFixed(2)}€)`);
+        return res.status(400).json({ error: 'Panier illisible, rechargez la page et réessayez.' });
       }
     }
 
@@ -1091,7 +1131,7 @@ app.post('/submit-review', reviewLimiter, express.json({ limit: '12mb' }), async
 // À appeler une fois par jour (Render Cron Job, ou service externe type
 // cron-job.org) sur : POST /run-followups?key=VOTRE_CLE
 app.post('/run-followups', async (req, res) => {
-  if (!process.env.FOLLOWUP_SECRET || req.query.key !== process.env.FOLLOWUP_SECRET) {
+  if (!keyOk(req)) {
     return res.status(403).json({ error: 'Non autorisé' });
   }
 
@@ -1139,7 +1179,7 @@ app.post('/run-followups', async (req, res) => {
 // configuration indépendamment d'une commande. Protégé par la même clé que
 // /run-followups pour éviter les abus.
 app.get('/test-email', async (req, res) => {
-  if (!process.env.FOLLOWUP_SECRET || req.query.key !== process.env.FOLLOWUP_SECRET) {
+  if (!keyOk(req)) {
     return res.status(403).json({ error: 'Non autorisé' });
   }
   if (!process.env.RESEND_API_KEY) return res.status(500).json({ error: 'RESEND_API_KEY manquante' });
@@ -1161,7 +1201,7 @@ app.get('/test-email', async (req, res) => {
 // Envoie à OWNER_EMAIL un e-mail de commande FACTICE (une coque avec sa fiche de fabrication),
 // construit avec le vrai modèle d'e-mail, sans paiement ni Stripe. Même clé que /test-email.
 app.get('/test-commande', async (req, res) => {
-  if (!process.env.FOLLOWUP_SECRET || req.query.key !== process.env.FOLLOWUP_SECRET) {
+  if (!keyOk(req)) {
     return res.status(403).json({ error: 'Non autorisé' });
   }
   if (!process.env.RESEND_API_KEY) return res.status(500).json({ error: 'RESEND_API_KEY manquante' });
@@ -1191,14 +1231,25 @@ app.get('/test-commande', async (req, res) => {
     ],
     stickers: [], note: '',
   });
+  const phM = { x: 0, y: 0, zoom: 0.4, zr: 1.1, rot: 0, flip: 1, filter: 'orig', fk: 1, mmx: 0, mmy: 0 };
+  const magPortrait = sanitizeFicheEdit({
+    v: 1, pid: 'magnet', orient: 'portrait', variant: '', imgName: 'photo-exemple.jpg', photo: phM,
+    text: 'La Seyne-sur-Mer', font: 'Pacifico', size: 22, txt: { color: '#ffffff', pos: 'bottom', x: null, y: null }, stickers: [], note: '',
+  });
+  const magPaysage = sanitizeFicheEdit({
+    v: 1, pid: 'magnet', orient: 'landscape', variant: '', imgName: 'photo-exemple-2.jpg', photo: { ...phM, zoom: 0.5, zr: 1.3, mmx: 4, mmy: -2 },
+    text: 'Vacances 2026', font: 'DM Sans', size: 20, txt: { color: '#f4d35e', pos: 'top', x: null, y: null }, stickers: [], note: '',
+  });
   try {
     await sendOwnerOrderNotification({
       items: [{ name: 'Coque de téléphone — iPhone 15', price: 20, quantity: 1, customText: 'Famille Martin', customFont: 'Pacifico', customColor: '#e05a45' },
-              { name: 'Coque de téléphone — iPhone 15 (3 photos)', price: 20, quantity: 1 }],
-      total: 44.9, orderId: 'pi_TEST_COMMANDE', name: 'TEST Client', prenom: 'Test', nomFamille: 'Client', pays: 'FR',
+              { name: 'Coque de téléphone — iPhone 15 (3 photos)', price: 20, quantity: 1 },
+              { name: 'Magnet frigo 7,5×10 cm (portrait)', price: 7, quantity: 1 },
+              { name: 'Magnet frigo 7,5×10 cm (paysage)', price: 7, quantity: 1 }],
+      total: 58.9, orderId: 'pi_TEST_COMMANDE', name: 'TEST Client', prenom: 'Test', nomFamille: 'Client', pays: 'FR',
       email: 'test@example.com', phone: '', mrPoint: null, homeAddress: null, codePromo: '',
       priceWarning: 'TEST : ceci n\u2019est pas une vraie commande, rien n\u2019a été payé.',
-      fiches: new Map([[0, exemple], [1, exempleGrille]]),
+      fiches: new Map([[0, exemple], [1, exempleGrille], [2, magPortrait], [3, magPaysage]]),
     });
     res.json({ ok: true, message: 'E-mail de test envoyé à OWNER_EMAIL' });
   } catch (err) {
@@ -1207,10 +1258,6 @@ app.get('/test-commande', async (req, res) => {
 });
 
 // ─── SANTÉ ───────────────────────────────────────────────────────────────────
-app.get('/health', (req, res) => {
-  res.json({ status: 'ok', service: "L'Atelier Souvenirs API", secure: true });
-});
-
 // ─── GESTION ERREURS ─────────────────────────────────────────────────────────
 app.use((err, req, res, next) => {
   console.error('Erreur :', err.message);
